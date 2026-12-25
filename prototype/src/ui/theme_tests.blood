@@ -78,12 +78,12 @@ priv fn count_occ(text: str, needle: str) -> u64 {
     n
 }
 
-test "default crimson-dark ThemeSpec and CSS share exact Blood Ground tokens with zero yellow leftovers" {
+test "default crimson-dark ThemeSpec and CSS share exact Blood Ground tokens on classic-yellow" {
     let spec = theme_spec("crimson-dark")
     assert spec.tone_rgb(ui.tokens.Tone.Base) == 0x0a0a0a
-    assert spec.ink_rgb(ui.tokens.Ink.Warn) == 0xe6e6e6
+    assert spec.ink_rgb(ui.tokens.Ink.Warn) == 0xebb432
     let css = theme_css("crimson-dark")
     assert css.contains("--bg: #0a0a0a;") && css.contains("--link-ink: #ff4258;")
-    assert !css.contains("#f2bb3b") && !css.contains("#ebb432")
+    assert css.contains("--sev-warn: #ebb432;") && css.contains("--sev-warn-ink: #ebb432;") && !css.contains("#f2bb3b")
     assert theme_meta_color("crimson-dark") == "#0a0a0a"
 }

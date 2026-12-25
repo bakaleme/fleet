@@ -79,8 +79,8 @@
   /* Semantic severity ramp */
   --sev-ok: #ffffff;
   --sev-ok-ink: #ffffff;
-  --sev-warn: #8a8a8a;
-  --sev-warn-ink: #e6e6e6;
+  --sev-warn: #ebb432;
+  --sev-warn-ink: #ebb432;
   /* Critical fill uses --crimson; brighter text ink below */
   --sev-crit-ink: #ff4258;
   --sev-info: oklch(0.693 0.165 254);

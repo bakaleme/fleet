@@ -94,7 +94,7 @@ pub fn theme_spec(id: str) -> ui.tokens.ThemeSpec {
         .with_ink(ui.tokens.Ink.Faint, 0x898989)
         .with_ink(ui.tokens.Ink.Link, 0xff4258)
         .with_ink(ui.tokens.Ink.Ok, 0xffffff)
-        .with_ink(ui.tokens.Ink.Warn, 0xe6e6e6)
+        .with_ink(ui.tokens.Ink.Warn, 0xebb432)
         .with_ink(ui.tokens.Ink.Danger, 0xff4258)
         .with_accent(0xff4258)
         .with_focus(0xff4258)
@@ -219,7 +219,7 @@ priv fn theme_extras(canon: str) -> str {
   --crimson: #dc1f3a;
   --crimson-a4: color-mix(in oklab, #dc1f3a 42%, transparent);
   --sev-ok: #ffffff;
-  --sev-warn: #8a8a8a;
+  --sev-warn: #ebb432;
   --sev-info: #a2a2a2;
   --sev-info-ink: #a2a2a2;
   --chart-2: #e6e6e6;

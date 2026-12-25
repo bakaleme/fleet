@@ -11,7 +11,7 @@
   --crimson-ink: #ff4258;
   --link-ink: #ff4258;
   --sev-ok-ink: #ffffff;
-  --sev-warn-ink: #e6e6e6;
+  --sev-warn-ink: #ebb432;
   --sev-crit-ink: #ff4258;
   --secondary: #141414;
   --secondary-hover: #191919;
@@ -29,7 +29,7 @@
   --crimson: #dc1f3a;
   --crimson-a4: color-mix(in oklab, #dc1f3a 42%, transparent);
   --sev-ok: #ffffff;
-  --sev-warn: #8a8a8a;
+  --sev-warn: #ebb432;
   --sev-info: #a2a2a2;
   --sev-info-ink: #a2a2a2;
   --chart-2: #e6e6e6;

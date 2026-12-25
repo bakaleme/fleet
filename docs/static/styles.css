@@ -79,8 +79,8 @@
   /* Semantic severity ramp */
   --sev-ok: #ffffff;
   --sev-ok-ink: #ffffff;
-  --sev-warn: #8a8a8a;
-  --sev-warn-ink: #e6e6e6;
+  --sev-warn: #ebb432;
+  --sev-warn-ink: #ebb432;
   /* Critical fill uses --crimson; brighter text ink below */
   --sev-crit-ink: #ff4258;
   --sev-info: oklch(0.693 0.165 254);
@@ -1141,7 +1141,6 @@ a.cell-name:hover, .tag-label:hover { color: var(--fg); text-decoration: underli
 
 
 /* ---------- Responsive breakpoints ---------- */
-.tbl th.cw-spark, .tbl td.cw-spark, .tbl th.cw-start, .tbl td.cw-start, .tbl th.cw-level, .tbl td.cw-level { }
 
 .mini-switch {
   display: flex; align-items: center; gap: 2px; padding: 2px;
@@ -1393,7 +1392,9 @@ th.cw-free { width: 74px; }
 
 th.cw-server { width: 108px; }
 
-.tbl { min-width: 540px; }
+.tbl { min-width: 700px; }
+
+th.cw-grow { width: 170px; }
 
 .detail-section .table-scroll { overflow-x: auto; }
 

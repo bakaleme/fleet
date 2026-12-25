@@ -1,7 +1,7 @@
 /// Sample dataset for the Blood prototype: ten Windows servers, forty services
 /// and twenty-four logical disks. Keeping fixtures in one module makes the demo
 /// data easy to edit without touching domain rules or views.
-namespace fleetview.domain
+namespace fleet.domain
 
 pub fn sample_servers() -> Vec<Server> {
     let servers: Vec<Server> = [
@@ -93,17 +93,17 @@ pub fn sample_servers() -> Vec<Server> {
             os_version: "21H2 · Build 20348.2402",
             ip: "10.20.3.10",
             location: "HQ · London",
-            status: "warning",
+            status: "offline",
             priority: "P1",
             tags: ["Storage", "Production", "Core", "Data"],
-            cpu: 22,
-            ram: 48,
-            uptime_hours: 2016,
-            last_check_minutes: 2,
-            offline_since_minutes: 0,
+            cpu: 0,
+            ram: 0,
+            uptime_hours: 0,
+            last_check_minutes: 34,
+            offline_since_minutes: 34,
             agent_version: "Fleet Agent 2.8.1",
-            cpu_history: [18, 20, 24, 27, 25, 22, 19, 21, 23, 26, 24, 22],
-            ram_history: [46, 46, 47, 47, 48, 48, 48, 49, 48, 48, 47, 48],
+            cpu_history: [],
+            ram_history: [],
         },
         Server {
             id: "srv-exch01",
@@ -862,9 +862,18 @@ pub fn sample_disks() -> Vec<Disk> {
 }
 
 pub fn sample_fleet() -> Fleet {
+    // Explicit sample fixture series (12 intervals, last point = current snapshot stats).
+    // Storage group fixture srv-fs01 is offline so Storage has both offline + degraded;
+    // offline-host child alerts are suppressed and stopped severity is state-based.
     Fleet {
         servers: sample_servers(),
         services: sample_services(),
         disks: sample_disks(),
+        reach_history: [10, 10, 10, 10, 10, 10, 10, 10, 9, 9, 9, 8],
+        alert_history: [14, 13, 13, 12, 12, 12, 11, 11, 11, 11, 11, 10],
+        service_history: [32, 33, 32, 34, 33, 34, 35, 34, 35, 34, 35, 35],
+        disk_low_history: [4, 4, 4, 5, 4, 5, 5, 5, 6, 5, 6, 6],
+        storage_history: [68, 68, 68, 69, 69, 69, 69, 69, 70, 70, 70, 70],
+        p1_history: [4, 4, 4, 4, 5, 5, 5, 6, 6, 6, 6, 6],
     }
 }

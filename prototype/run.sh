@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run Fleetview from any directory. Honors PORT (default 8080).
+# Run Fleet from any directory. Honors PORT (default 8080).
 set -euo pipefail
 cd "$(dirname "$0")"
 export PATH="$HOME/.blood/bin:$HOME/.local/bin:$PATH"

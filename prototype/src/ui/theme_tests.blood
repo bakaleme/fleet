@@ -1,4 +1,4 @@
-namespace fleetview.ui
+namespace fleet.ui
 
 test "ui.tokens ThemeSpec palettes pass WCAG AA via ui.tokens.meets_aa" {
     let tones: Vec<ui.tokens.Tone> = [

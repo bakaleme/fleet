@@ -12,7 +12,7 @@ if [[ -z "$SITE_OUT_DIR" || "$SITE_OUT_DIR" == "/" || "$SITE_OUT_DIR" == "." ]];
   exit 1
 fi
 rm -rf -- "$SITE_OUT_DIR"
-blood run fleetview.sitegen.main
+blood run fleet.sitegen.main
 
 if [[ "${1:-}" == "--publish" ]]; then
   repo_root="$(git rev-parse --show-toplevel)"

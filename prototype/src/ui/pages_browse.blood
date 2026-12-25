@@ -1,7 +1,7 @@
 /// Browse views for Servers, Services and Disks: operator filter sidebar on the
 /// canvas (docks left at xl, stacks in columns below) and framed fixed-layout
 /// tables with StatusLabel states, priority popover menus and sparkline lanes.
-namespace fleetview.ui
+namespace fleet.ui
 
 fn path_only(url: str) -> str {
     let qpos = url.find("?") ?? url.len()
@@ -14,31 +14,31 @@ fn metric_tone_class(tone: str) -> str {
     if tone == "critical" { "metric-tone-critical" } else if tone == "warning" { "metric-tone-warning" } else { "metric-tone-normal" }
 }
 
-fn with_csv_field(f: fleetview.domain.Filter, field: str, val: str) -> fleetview.domain.Filter {
+fn with_csv_field(f: fleet.domain.Filter, field: str, val: str) -> fleet.domain.Filter {
     let g = f.clone()
     if field == "sgroup" { g.sgroup = val.clone() } else if field == "server" { g.server = val.clone() }
     g
 }
 
-fn dd_clear_url(path: str, f: fleetview.domain.Filter, field: str) -> str {
+fn dd_clear_url(path: str, f: fleet.domain.Filter, field: str) -> str {
     filter_url(path, with_csv_field(f, field, ""))
 }
 
-fn dd_all_url(path: str, f: fleetview.domain.Filter, field: str, options: Vec<fleetview.domain.FacetOption>) -> str {
+fn dd_all_url(path: str, f: fleet.domain.Filter, field: str, options: Vec<fleet.domain.FacetOption>) -> str {
     let vals: Vec<str> = []
     for opt in options { vals.push(opt.value.clone()) }
     filter_url(path, with_csv_field(f, field, std.text.join(vals, ",")))
 }
 
-priv fn filter_form_open(mut b: http.HtmlBuf, action_path: str, f: fleetview.domain.Filter, picker_form_id: str = "", cols_cls: str = "f-cols-3") {
+priv fn filter_form_open(mut b: http.HtmlBuf, action_path: str, f: fleet.domain.Filter, picker_form_id: str = "", cols_cls: str = "f-cols-3") {
     b.open("aside", [("class", "filter-rail"), ("aria-label", "Filters")])
     if picker_form_id.len() > 0 {
         // Standalone GET form outside main filter form; inputs inside Server
         // dropdown reference it via `form="<id>"` so forms never nest.
         b.open("form", [("id", picker_form_id.clone()), ("method", "get"), ("action", action_path.clone())])
-        let keep = fleetview.domain.filter_pairs(f, "server")
+        let keep = fleet.domain.filter_pairs(f, "server")
         for pair in keep { hidden_input(mut b, pair.0, pair.1) }
-        if f.server.len() > 0 { hidden_input(mut b, "server", fleetview.domain.csv_clean(f.server)) }
+        if f.server.len() > 0 { hidden_input(mut b, "server", fleet.domain.csv_clean(f.server)) }
         hidden_input(mut b, "open_dd", "server")
         b.close("form")
     }
@@ -72,11 +72,11 @@ priv fn filter_form_open(mut b: http.HtmlBuf, action_path: str, f: fleetview.dom
     b.open("div", [("class", "filter-grid ${cols_cls}")])
 }
 
-fn active_filter_count(f: fleetview.domain.Filter) -> u64 {
+fn active_filter_count(f: fleet.domain.Filter) -> u64 {
     let n: u64 = 0
     if f.q.trim().len() > 0 { n += 1 }
     for csv in [f.status.clone(), f.priority.clone(), f.level.clone(), f.kind.clone(), f.sgroup.clone(), f.server.clone()] {
-        let clean = fleetview.domain.csv_clean(csv)
+        let clean = fleet.domain.csv_clean(csv)
         if clean.len() > 0 {
             for tok in clean.split(",") {
                 if tok.trim().len() > 0 { n += 1 }
@@ -95,13 +95,13 @@ priv fn filter_form_close(mut b: http.HtmlBuf) {
     b.close("aside")
 }
 
-fn browse_chips(mut b: http.HtmlBuf, action_path: str, f: fleetview.domain.Filter, facets: str, fleet: fleetview.domain.Fleet) {
-    if fleetview.domain.has_active_filters(f) {
-        filter_chips(mut b, action_path, f, facets, fleet)
+fn browse_chips(mut b: http.HtmlBuf, action_path: str, f: fleet.domain.Filter, facets: str, fl: fleet.domain.Fleet) {
+    if fleet.domain.has_active_filters(f) {
+        filter_chips(mut b, action_path, f, facets, fl)
     }
 }
 
-priv fn browse_toolbar(mut b: http.HtmlBuf, action_path: str, f: fleetview.domain.Filter, fleet: fleetview.domain.Fleet, shown: u64, total: u64, noun: str, facets: str) {
+priv fn browse_toolbar(mut b: http.HtmlBuf, action_path: str, f: fleet.domain.Filter, fl: fleet.domain.Fleet, shown: u64, total: u64, noun: str, facets: str) {
     b.open("div", [("class", "browse-toolbar")])
     b.open("div", [("class", "toolbar")])
     b.open("form", [("method", "get"), ("action", action_path.clone()), ("class", "toolbar-left"), ("role", "search")])
@@ -116,11 +116,11 @@ priv fn browse_toolbar(mut b: http.HtmlBuf, action_path: str, f: fleetview.domai
     b.close("form")
     b.elem("div", [("class", "results-count")], "Showing ${shown} of ${total} ${noun}")
     b.close("div")
-    browse_chips(mut b, action_path, f, facets, fleet)
+    browse_chips(mut b, action_path, f, facets, fl)
     b.close("div")
 }
 
-pub fn servers_table(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, rows: Vec<fleetview.domain.Server>, f: fleetview.domain.Filter, return_to: str, show_group: bool) {
+pub fn servers_table(mut b: http.HtmlBuf, fl: fleet.domain.Fleet, rows: Vec<fleet.domain.Server>, f: fleet.domain.Filter, return_to: str, show_group: bool) {
     b.open("div", [("class", "table-scroll")])
     if rows.len() == 0 {
         empty_state(mut b, "No servers match these filters", "Remove a priority or status filter, or clear the search box.", path_only(return_to), "Clear filters")
@@ -144,10 +144,10 @@ pub fn servers_table(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, rows: V
     b.open("tbody", [])
     let prev_band = ""
         for s in rows {
-            let band_key = if f.sort == "group" { fleetview.domain.main_tag(s) } else { s.priority.clone() }
+            let band_key = if f.sort == "group" { fleet.domain.main_tag(s) } else { s.priority.clone() }
             if f.sort == "" || f.sort == "priority" || f.sort == "group" {
                 if band_key != prev_band {
-                    let label = if f.sort == "group" { band_key.clone() } else { fleetview.domain.priority_label(s.priority) }
+                    let label = if f.sort == "group" { band_key.clone() } else { fleet.domain.priority_label(s.priority) }
                     group_band_row(mut b, label, count_band_servers(rows, band_key, f.sort), 7)
                     prev_band = band_key
                 }
@@ -157,7 +157,7 @@ pub fn servers_table(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, rows: V
             b.open("tr", [("class", row_cls)])
             b.open("td", [])
             b.open("div", [("class", "cell-main")])
-            b.open("a", [("class", "cell-name"), ("href", "/servers/${s.id}"), ("title", s.name.clone())])
+            b.open("a", [("class", "cell-name"), ("href", fleet.domain.server_url(s.id)), ("title", s.name.clone())])
             b.text(s.name)
             b.close("a")
             let sub_text = if show_group { s.role.clone() } else { s.os.clone() }
@@ -165,7 +165,7 @@ pub fn servers_table(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, rows: V
             b.close("div")
             b.close("td")
             b.open("td", [])
-            status_label(mut b, fleetview.domain.server_status_label(s.status), fleetview.domain.server_status_tone(s.status), offline || s.status == "warning")
+            status_label(mut b, fleet.domain.server_status_label(s.status), fleet.domain.server_status_tone(s.status), offline || s.status == "warning")
             b.close("td")
             b.open("td", [])
             pri_menu(mut b, "servers", s.id, s.priority, return_to)
@@ -174,14 +174,14 @@ pub fn servers_table(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, rows: V
             if offline {
                 b.elem("span", [("class", "dim")], "—")
             } else {
-                b.elem("span", [("class", metric_tone_class(fleetview.domain.metric_tone(s.cpu)))], "${s.cpu}%")
+                b.elem("span", [("class", metric_tone_class(fleet.domain.metric_tone(s.cpu)))], "${s.cpu}%")
             }
             b.close("td")
             b.open("td", [("class", "num cw-spark")])
             if offline {
                 b.elem("span", [("class", "dim"), ("title", "Metrics stale — server offline")], "stale")
             } else {
-                let mt = fleetview.domain.metric_tone(s.cpu)
+                let mt = fleet.domain.metric_tone(s.cpu)
                 let spk_tone = if mt == "critical" { "critical" } else if mt == "warning" { "warning" } else { "ok" }
                 sparkline(mut b, s.cpu_history, 86, 24, spk_tone)
             }
@@ -190,11 +190,11 @@ pub fn servers_table(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, rows: V
             if offline {
                 b.elem("span", [("class", "dim")], "—")
             } else {
-                b.elem("span", [("class", metric_tone_class(fleetview.domain.metric_tone(s.ram)))], "${s.ram}%")
+                b.elem("span", [("class", metric_tone_class(fleet.domain.metric_tone(s.ram)))], "${s.ram}%")
             }
             b.close("td")
             b.open("td", [("class", "num"), ("title", if offline { "Offline duration" } else { "Uptime" })])
-            b.text(if offline { fleetview.domain.format_relative(s.offline_since_minutes) } else { fleetview.domain.format_uptime(s.uptime_hours) })
+            b.text(if offline { fleet.domain.format_relative(s.offline_since_minutes) } else { fleet.domain.format_uptime(s.uptime_hours) })
             b.close("td")
             b.close("tr")
         }
@@ -203,16 +203,16 @@ pub fn servers_table(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, rows: V
     b.close("div")
 }
 
-fn count_band_servers(rows: Vec<fleetview.domain.Server>, key: str, sort: str) -> u64 {
+fn count_band_servers(rows: Vec<fleet.domain.Server>, key: str, sort: str) -> u64 {
     let n: u64 = 0
     for s in rows {
-        let k = if sort == "group" { fleetview.domain.main_tag(s) } else { s.priority.clone() }
+        let k = if sort == "group" { fleet.domain.main_tag(s) } else { s.priority.clone() }
         if k == key { n += 1 }
     }
     n
 }
 
-pub fn services_table(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, rows: Vec<fleetview.domain.Service>, f: fleetview.domain.Filter, return_to: str, show_server: bool, server_offline: bool = false) {
+pub fn services_table(mut b: http.HtmlBuf, fl: fleet.domain.Fleet, rows: Vec<fleet.domain.Service>, f: fleet.domain.Filter, return_to: str, show_server: bool, server_offline: bool = false) {
     b.open("div", [("class", "table-scroll")])
     let cols = if show_server { 5u64 } else { 4u64 }
     if rows.len() == 0 {
@@ -240,15 +240,15 @@ pub fn services_table(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, rows: 
             let band_key = if f.sort == "server" { svc.server_id.clone() } else { svc.priority.clone() }
             if f.sort == "" || f.sort == "priority" || f.sort == "server" {
                 if band_key != prev_band {
-                    let label = if f.sort == "server" { fleetview.domain.server_name_for(fleet, svc.server_id) } else { fleetview.domain.priority_label(svc.priority) }
+                    let label = if f.sort == "server" { fleet.domain.server_name_for(fl, svc.server_id) } else { fleet.domain.priority_label(svc.priority) }
                     group_band_row(mut b, label, count_band_services(rows, band_key, f.sort), cols)
                     prev_band = band_key
                 }
             }
-            let host_off = server_offline || fleetview.domain.server_status_for(fleet, svc.server_id) == "offline"
+            let host_off = server_offline || fleet.domain.server_status_for(fl, svc.server_id) == "offline"
             let stopped = svc.status == "stopped" && !host_off
             let row_cls = if stopped { "row-hover row-crit" } else { "row-hover" }
-            b.open("tr", [("class", row_cls)])
+            b.open("tr", [("class", row_cls), ("id", fleet.domain.service_dom_id(svc.server_id, svc.id))])
             b.open("td", [])
             b.open("div", [("class", "cell-main")])
             b.elem("div", [("class", "cell-name"), ("title", svc.display_name.clone())], svc.display_name)
@@ -257,19 +257,19 @@ pub fn services_table(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, rows: 
             b.close("td")
             if show_server {
                 b.open("td", [])
-                b.open("a", [("class", "cell-name"), ("href", "/servers/${svc.server_id}")])
-                b.text(fleetview.domain.server_name_for(fleet, svc.server_id))
+                b.open("a", [("class", "cell-name"), ("href", fleet.domain.server_url(svc.server_id))])
+                b.text(fleet.domain.server_name_for(fl, svc.server_id))
                 b.close("a")
                 b.close("td")
             }
             b.open("td", [])
             if host_off {
                 status_label(mut b, "Unreachable", "muted", false)
-                b.elem("div", [("class", "cell-sub"), ("title", "Last known state before server went offline")], "was: ${fleetview.domain.service_status_label(svc.status)}")
+                b.elem("div", [("class", "cell-sub"), ("title", "Last known state before server went offline")], "was: ${fleet.domain.service_status_label(svc.status)}")
             } else {
-                status_label(mut b, fleetview.domain.service_status_label(svc.status), fleetview.domain.service_status_tone(svc.status), svc.status != "running")
+                status_label(mut b, fleet.domain.service_status_label(svc.status), fleet.domain.service_status_tone(svc.status), svc.status != "running")
                 if svc.stopped_since_minutes > 0 {
-                    b.elem("div", [("class", "cell-sub")], "for ${fleetview.domain.format_span(svc.stopped_since_minutes)}")
+                    b.elem("div", [("class", "cell-sub")], "for ${fleet.domain.format_span(svc.stopped_since_minutes)}")
                 }
             }
             b.close("td")
@@ -277,7 +277,7 @@ pub fn services_table(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, rows: 
             b.text(svc.start_type)
             b.close("td")
             b.open("td", [])
-            pri_menu(mut b, "services", svc.id, svc.priority, return_to)
+            pri_menu(mut b, "services", svc.id, svc.priority, return_to, svc.server_id)
             b.close("td")
             b.close("tr")
         }
@@ -286,7 +286,7 @@ pub fn services_table(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, rows: 
     b.close("div")
 }
 
-fn count_band_services(rows: Vec<fleetview.domain.Service>, key: str, sort: str) -> u64 {
+fn count_band_services(rows: Vec<fleet.domain.Service>, key: str, sort: str) -> u64 {
     let n: u64 = 0
     for s in rows {
         let k = if sort == "server" { s.server_id.clone() } else { s.priority.clone() }
@@ -295,7 +295,7 @@ fn count_band_services(rows: Vec<fleetview.domain.Service>, key: str, sort: str)
     n
 }
 
-pub fn disks_table(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, rows: Vec<fleetview.domain.Disk>, f: fleetview.domain.Filter, return_to: str, show_server: bool, server_offline: bool = false) {
+pub fn disks_table(mut b: http.HtmlBuf, fl: fleet.domain.Fleet, rows: Vec<fleet.domain.Disk>, f: fleet.domain.Filter, return_to: str, show_server: bool, server_offline: bool = false) {
     b.open("div", [("class", "table-scroll")])
     let cols = if show_server { 6u64 } else { 5u64 }
     if rows.len() == 0 {
@@ -321,52 +321,56 @@ pub fn disks_table(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, rows: Vec
     b.open("tbody", [])
     let prev_band = ""
         for d in rows {
-            let pct = fleetview.domain.disk_usage_pct(d.total_gb, d.used_gb)
+            let pct = fleet.domain.disk_usage_pct(d.total_gb, d.used_gb)
             let band_key = if f.sort == "server" { d.server_id.clone() } else if f.sort == "letter" { d.letter.clone() } else { d.priority.clone() }
             if f.sort == "" || f.sort == "priority" || f.sort == "server" || f.sort == "letter" {
                 if band_key != prev_band {
-                    let label = if f.sort == "server" { fleetview.domain.server_name_for(fleet, d.server_id) } else if f.sort == "letter" { "${d.letter}: drive" } else { fleetview.domain.priority_label(d.priority) }
+                    let label = if f.sort == "server" { fleet.domain.server_name_for(fl, d.server_id) } else if f.sort == "letter" { "${d.letter}: drive" } else { fleet.domain.priority_label(d.priority) }
                     group_band_row(mut b, label, count_band_disks(rows, band_key, f.sort), cols)
                     prev_band = band_key
                 }
             }
-            let lvl = fleetview.domain.disk_level(pct)
+            let lvl = fleet.domain.disk_level_for(d)
             let row_cls = if lvl == "critical" && !server_offline { "row-hover row-crit" } else { "row-hover" }
-            b.open("tr", [("class", row_cls)])
+            b.open("tr", [("class", row_cls), ("id", fleet.domain.disk_dom_id(d.server_id, d.id))])
             b.open("td", [])
             b.open("div", [("class", "cell-main")])
             b.elem("div", [("class", "cell-name"), ("title", "${d.letter}: · ${d.label}")], "${d.letter}: · ${d.label}")
-            let sub_lbl = if lvl == "critical" { "≥${fleetview.domain.DISK_CRITICAL}%" } else { "≥${fleetview.domain.DISK_WARNING}%" }
-            let disk_sub = if d.low_since_minutes > 0 { "${sub_lbl} for ${fleetview.domain.format_span(d.low_since_minutes)}" } else { "of ${fleetview.domain.format_gb(d.total_gb)}" }
+            let sub_lbl = if lvl == "critical" { "≥${fleet.domain.DISK_CRITICAL}%" } else { "≥${fleet.domain.DISK_WARNING}%" }
+            let disk_sub = if lvl == "unknown" { "Capacity unknown" } else if d.low_since_minutes > 0 && lvl != "healthy" { "${sub_lbl} for ${fleet.domain.format_span(d.low_since_minutes)}" } else { "of ${fleet.domain.format_gb(d.total_gb)}" }
             b.elem("span", [("class", "cell-sub")], disk_sub)
             b.close("div")
             b.close("td")
             if show_server {
                 b.open("td", [])
-                b.open("a", [("class", "cell-name"), ("href", "/servers/${d.server_id}")])
-                b.text(fleetview.domain.server_name_for(fleet, d.server_id))
+                b.open("a", [("class", "cell-name"), ("href", fleet.domain.server_url(d.server_id))])
+                b.text(fleet.domain.server_name_for(fl, d.server_id))
                 b.close("a")
                 b.close("td")
             }
             b.open("td", [("class", "num")])
-            if server_offline {
+            if lvl == "unknown" {
+                b.elem("span", [("class", "muted")], "—")
+            } else if server_offline {
                 b.elem("span", [("class", "muted")], "${pct}%")
             } else {
                 b.elem("span", [("class", metric_tone_class(lvl))], "${pct}%")
             }
             b.close("td")
-            b.open("td", [("class", "num muted"), ("title", "${fleetview.domain.format_gb(fleetview.domain.disk_free_gb(d.total_gb, d.used_gb))} free of ${fleetview.domain.format_gb(d.total_gb)}")])
-            b.text("${fleetview.domain.format_gb(fleetview.domain.disk_free_gb(d.total_gb, d.used_gb))}")
+            b.open("td", [("class", "num muted"), ("title", "${fleet.domain.format_gb(fleet.domain.disk_free_gb(d.total_gb, d.used_gb))} free of ${fleet.domain.format_gb(d.total_gb)}")])
+            b.text("${fleet.domain.format_gb(fleet.domain.disk_free_gb(d.total_gb, d.used_gb))}")
             b.close("td")
             b.open("td", [("class", "cw-level")])
-            if server_offline {
+            if lvl == "unknown" {
+                status_label(mut b, "Unknown", "muted", true)
+            } else if server_offline {
                 status_label(mut b, "Last known", "muted", false)
             } else {
-                status_label(mut b, fleetview.domain.disk_level_label(lvl), lvl, lvl != "healthy")
+                status_label(mut b, fleet.domain.disk_level_label(lvl), lvl, lvl != "healthy")
             }
             b.close("td")
             b.open("td", [])
-            pri_menu(mut b, "disks", d.id, d.priority, return_to)
+            pri_menu(mut b, "disks", d.id, d.priority, return_to, d.server_id)
             b.close("td")
             b.close("tr")
         }
@@ -375,7 +379,7 @@ pub fn disks_table(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, rows: Vec
     b.close("div")
 }
 
-fn count_band_disks(rows: Vec<fleetview.domain.Disk>, key: str, sort: str) -> u64 {
+fn count_band_disks(rows: Vec<fleet.domain.Disk>, key: str, sort: str) -> u64 {
     let n: u64 = 0
     for s in rows {
         let k = if sort == "server" { s.server_id.clone() } else if sort == "letter" { s.letter.clone() } else { s.priority.clone() }
@@ -384,81 +388,81 @@ fn count_band_disks(rows: Vec<fleetview.domain.Disk>, key: str, sort: str) -> u6
     n
 }
 
-pub fn servers_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.domain.Alert>, f: fleetview.domain.Filter, has_custom: bool) -> http.SafeHtml {
+pub fn servers_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: fleet.domain.Filter, has_custom: bool) -> http.SafeHtml {
     let b = http.HtmlBuf.with_capacity(65536)
-    let rows = fleetview.domain.query_servers(fleet, f)
-    let stats = fleetview.domain.compute_stats(fleet, alerts)
-    page_head(mut b, "Servers", "${fleet.servers.len()} Windows servers · ${stats.servers_online} online, ${stats.servers_warning} degraded, ${stats.servers_offline} offline", "View services", "/services")
+    let rows = fleet.domain.query_servers(fl, f)
+    let stats = fleet.domain.compute_stats(fl, alerts)
+    page_head(mut b, "Servers", "${fl.servers.len()} Windows servers · ${stats.servers_online} online, ${stats.servers_warning} degraded, ${stats.servers_offline} offline", "View services", "/services")
 
     b.open("div", [("class", "browse-layout")])
     filter_form_open(mut b, "/servers", f)
-    checkbox_group(mut b, "status", "Status", fleetview.domain.server_status_facets(fleet, f))
-    checkbox_group(mut b, "priority", "Priority", fleetview.domain.server_priority_facets(fleet, f))
-    let sg_opts = fleetview.domain.server_group_select_facets(fleet, f)
+    checkbox_group(mut b, "status", "Status", fleet.domain.server_status_facets(fl, f))
+    checkbox_group(mut b, "priority", "Priority", fleet.domain.server_priority_facets(fl, f))
+    let sg_opts = fleet.domain.server_group_select_facets(fl, f)
     select_dd(mut b, "sgroup", "Server group", "All groups", sg_opts, dd_clear_url("/servers", f, "sgroup"), dd_all_url("/servers", f, "sgroup", sg_opts))
     filter_form_close(mut b)
 
     b.open("section", [("class", "panel")])
-    browse_toolbar(mut b, "/servers", f, fleet, rows.len(), fleet.servers.len(), "servers", "status,priority,sgroup")
-    servers_table(mut b, fleet, rows, f, return_url("/servers", f), true)
+    browse_toolbar(mut b, "/servers", f, fl, rows.len(), fl.servers.len(), "servers", "status,priority,sgroup")
+    servers_table(mut b, fl, rows, f, return_url("/servers", f), true)
     b.close("section")
     b.close("div")
 
-    shell("Servers — Fleet", "Servers", "/servers", "", "/servers", fleet, alerts, f, "servers", "", has_custom, b.finish())
+    shell("Servers — Fleet", "Servers", "/servers", "", "/servers", fl, alerts, f, "servers", "", has_custom, b.finish())
 }
 
-pub fn services_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.domain.Alert>, f: fleetview.domain.Filter, has_custom: bool) -> http.SafeHtml {
+pub fn services_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: fleet.domain.Filter, has_custom: bool) -> http.SafeHtml {
     let b = http.HtmlBuf.with_capacity(65536)
-    let rows = fleetview.domain.query_services(fleet, f)
-    let stats = fleetview.domain.compute_stats(fleet, alerts)
-    page_head(mut b, "Services", "${fleet.services.len()} Windows services · ${stats.services_running} running, ${stats.services_stopped} stopped, ${stats.services_paused} paused", "View alerts", "/alerts")
+    let rows = fleet.domain.query_services(fl, f)
+    let stats = fleet.domain.compute_stats(fl, alerts)
+    page_head(mut b, "Services", "${fl.services.len()} Windows services · ${stats.services_running} running, ${stats.services_stopped} stopped, ${stats.services_paused} paused", "View alerts", "/alerts")
 
 
     b.open("div", [("class", "browse-layout")])
     filter_form_open(mut b, "/services", f, "fq-form-server", "f-cols-4")
-    checkbox_group(mut b, "status", "Service state", fleetview.domain.service_status_facets(fleet, f))
-    checkbox_group(mut b, "priority", "Priority", fleetview.domain.service_priority_facets(fleet, f))
-    let sg_opts = fleetview.domain.service_group_facets(fleet, f)
+    checkbox_group(mut b, "status", "Service state", fleet.domain.service_status_facets(fl, f))
+    checkbox_group(mut b, "priority", "Priority", fleet.domain.service_priority_facets(fl, f))
+    let sg_opts = fleet.domain.service_group_facets(fl, f)
     select_dd(mut b, "sgroup", "Server group", "All groups", sg_opts, dd_clear_url("/services", f, "sgroup"), dd_all_url("/services", f, "sgroup", sg_opts))
-    let sv_opts = fleetview.domain.service_server_select_facets(fleet, f)
+    let sv_opts = fleet.domain.service_server_select_facets(fl, f)
     let fq_open = f.fq.trim().len() > 0 || f.open_dd == "server"
     let fq_only_clear = filter_url("/services", f)
     server_dd(mut b, "fq-form-server", "Server", "All servers", f.fq, fq_open, sv_opts, dd_clear_url("/services", f, "server"), dd_all_url("/services", f, "server", sv_opts), fq_only_clear)
     filter_form_close(mut b)
 
     b.open("section", [("class", "panel")])
-    browse_toolbar(mut b, "/services", f, fleet, rows.len(), fleet.services.len(), "services", "status,priority,sgroup,server")
-    services_table(mut b, fleet, rows, f, return_url("/services", f), true)
+    browse_toolbar(mut b, "/services", f, fl, rows.len(), fl.services.len(), "services", "status,priority,sgroup,server")
+    services_table(mut b, fl, rows, f, return_url("/services", f), true)
     b.close("section")
     b.close("div")
 
-    shell("Services — Fleet", "Services", "/services", "", "/services", fleet, alerts, f, "services", "", has_custom, b.finish())
+    shell("Services — Fleet", "Services", "/services", "", "/services", fl, alerts, f, "services", "", has_custom, b.finish())
 }
 
-pub fn disks_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.domain.Alert>, f: fleetview.domain.Filter, has_custom: bool) -> http.SafeHtml {
+pub fn disks_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: fleet.domain.Filter, has_custom: bool) -> http.SafeHtml {
     let b = http.HtmlBuf.with_capacity(65536)
-    let rows = fleetview.domain.query_disks(fleet, f)
-    let stats = fleetview.domain.compute_stats(fleet, alerts)
-    page_head(mut b, "Disks", "${fleet.disks.len()} logical volumes · ${stats.disks_low} above 85% · ${fleetview.domain.format_gb(stats.disks_free_gb)} free overall", "Open alerts", "/alerts")
+    let rows = fleet.domain.query_disks(fl, f)
+    let stats = fleet.domain.compute_stats(fl, alerts)
+    page_head(mut b, "Disks", "${fl.disks.len()} logical volumes · ${stats.disks_low} above 85% · ${fleet.domain.format_gb(stats.disks_free_gb)} free overall", "Open alerts", "/alerts")
 
 
     b.open("div", [("class", "browse-layout")])
     filter_form_open(mut b, "/disks", f, "fq-form-server", "f-cols-4")
-    checkbox_group(mut b, "level", "Disk level", fleetview.domain.disk_level_facets(fleet, f))
-    checkbox_group(mut b, "priority", "Priority", fleetview.domain.disk_priority_facets(fleet, f))
-    let dg_opts = fleetview.domain.disk_group_facets(fleet, f)
+    checkbox_group(mut b, "level", "Disk level", fleet.domain.disk_level_facets(fl, f))
+    checkbox_group(mut b, "priority", "Priority", fleet.domain.disk_priority_facets(fl, f))
+    let dg_opts = fleet.domain.disk_group_facets(fl, f)
     select_dd(mut b, "sgroup", "Server group", "All groups", dg_opts, dd_clear_url("/disks", f, "sgroup"), dd_all_url("/disks", f, "sgroup", dg_opts))
-    let dv_opts = fleetview.domain.disk_server_select_facets(fleet, f)
+    let dv_opts = fleet.domain.disk_server_select_facets(fl, f)
     let fq_open = f.fq.trim().len() > 0 || f.open_dd == "server"
     let fq_only_clear = filter_url("/disks", f)
     server_dd(mut b, "fq-form-server", "Server", "All servers", f.fq, fq_open, dv_opts, dd_clear_url("/disks", f, "server"), dd_all_url("/disks", f, "server", dv_opts), fq_only_clear)
     filter_form_close(mut b)
 
     b.open("section", [("class", "panel")])
-    browse_toolbar(mut b, "/disks", f, fleet, rows.len(), fleet.disks.len(), "disks", "level,priority,sgroup,server")
-    disks_table(mut b, fleet, rows, f, return_url("/disks", f), true)
+    browse_toolbar(mut b, "/disks", f, fl, rows.len(), fl.disks.len(), "disks", "level,priority,sgroup,server")
+    disks_table(mut b, fl, rows, f, return_url("/disks", f), true)
     b.close("section")
     b.close("div")
 
-    shell("Disks — Fleet", "Disks", "/disks", "", "/disks", fleet, alerts, f, "disks", "", has_custom, b.finish())
+    shell("Disks — Fleet", "Disks", "/disks", "", "/disks", fl, alerts, f, "disks", "", has_custom, b.finish())
 }

@@ -1,9 +1,9 @@
 Package {
-    name: "fleetview"
+    name: "fleet"
     version: "0.2.0"
     toolchain: "0.0.22"
     src: "src"
-    entry: "fleetview.web.main"
+    entry: "fleet.web.main"
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "ui.tokens", source: .Blood, caps: [] }

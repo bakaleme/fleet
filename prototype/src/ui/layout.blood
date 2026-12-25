@@ -1,8 +1,8 @@
 /// Page shell, URL/query helpers and active-filter chips.
 ///
-/// Pure functions over `fleetview.domain` values and `http.HtmlBuf`. The sidebar
+/// Pure functions over `fleet.domain` values and `http.HtmlBuf`. The sidebar
 /// itself is an independent component in `sidebar.blood` (`render_sidebar`).
-namespace fleetview.ui
+namespace fleet.ui
 
 fn join_repeated(pairs: Vec<(str, str)>, key: str) -> str {
     let vals: Vec<str> = []
@@ -21,11 +21,11 @@ fn qget(pairs: Vec<(str, str)>, k: str) -> str {
     http.Form.get_cloned(pairs, k) ?? ""
 }
 
-pub fn parse_filter(query: str) -> fleetview.domain.Filter {
+pub fn parse_filter(query: str) -> fleet.domain.Filter {
     let pairs = http.Form.parse(query)
     let dir_raw = qget(pairs, "dir")
     let group_raw = qget(pairs, "group")
-    fleetview.domain.Filter {
+    fleet.domain.Filter {
         q: qget(pairs, "q"),
         status: join_repeated(pairs, "status"),
         priority: join_repeated(pairs, "priority"),
@@ -48,22 +48,22 @@ pub fn build_href(path: str, pairs: Vec<(str, str)>) -> str {
     let encoded: Vec<str> = []
     for pair in pairs {
         if pair.1.len() == 0 { continue }
-        encoded.push("${fleetview.domain.url_encode(pair.0)}=${fleetview.domain.url_encode(pair.1)}")
+        encoded.push("${fleet.domain.url_encode(pair.0)}=${fleet.domain.url_encode(pair.1)}")
     }
     if encoded.len() == 0 { return path.clone() }
     let sep = if path.contains("?") { "&" } else { "?" }
     "${path}${sep}${std.text.join(encoded, "&")}"
 }
 
-pub fn filter_url(path: str, f: fleetview.domain.Filter) -> str {
-    build_href(path, fleetview.domain.filter_pairs(f, "notice"))
+pub fn filter_url(path: str, f: fleet.domain.Filter) -> str {
+    build_href(path, fleet.domain.filter_pairs(f, "notice"))
 }
 
-pub fn return_url(path: str, f: fleetview.domain.Filter) -> str {
-    fleetview.domain.safe_return(filter_url(path, f), path)
+pub fn return_url(path: str, f: fleet.domain.Filter) -> str {
+    fleet.domain.safe_return(filter_url(path, f), path)
 }
 
-pub fn sort_url(path: str, f: fleetview.domain.Filter, key: str, natural_dir: str) -> str {
+pub fn sort_url(path: str, f: fleet.domain.Filter, key: str, natural_dir: str) -> str {
     // Strip any query/fragment on path: `f` already carries all active filters.
     let qpos = path.find("?") ?? path.len()
     let hpos = path.find("#") ?? path.len()
@@ -81,8 +81,8 @@ pub fn sort_url(path: str, f: fleetview.domain.Filter, key: str, natural_dir: st
 }
 
 /// Hidden inputs that preserve non-filtered query fields inside a GET form.
-pub fn keep_inputs(mut b: http.HtmlBuf, f: fleetview.domain.Filter, omit: str) {
-    let pairs = fleetview.domain.filter_pairs(f, omit)
+pub fn keep_inputs(mut b: http.HtmlBuf, f: fleet.domain.Filter, omit: str) {
+    let pairs = fleet.domain.filter_pairs(f, omit)
     for pair in pairs {
         hidden_input(mut b, pair.0, pair.1)
     }
@@ -97,6 +97,7 @@ pub fn notice_message(code: str) -> str {
     else if code == "tag_empty" { "Enter a non-empty tag name." }
     else if code == "tag_limit" { "A server can carry up to 12 tags." }
     else if code == "tag_too_long" { "Tag is too long (maximum 24 characters)." }
+    else if code == "tag_invalid" { "Tags cannot contain commas or be named all/*." }
     else if code == "main_set" { "Main tag updated. Server group updated." }
     else if code == "main_added" { "Main tag added and set as server group." }
     else if code == "main_unchanged" { "That tag is already the main tag." }
@@ -107,13 +108,13 @@ pub fn notice_message(code: str) -> str {
 fn notice_kind(code: str) -> str {
     if code == "saved" || code == "reset" || code == "tag_added" || code == "tag_removed" || code == "main_set" || code == "main_added" { "ok" }
     else if code == "tag_duplicate" || code == "main_unchanged" { "info" }
-    else if code == "tag_empty" || code == "tag_limit" || code == "tag_too_long" { "warn" }
+    else if code == "tag_empty" || code == "tag_limit" || code == "tag_too_long" || code == "tag_invalid" { "warn" }
     else { "crit" }
 }
 
-fn chip_label(path: str, facet: str, val: str, fleet: fleetview.domain.Fleet) -> str {
+fn chip_label(path: str, facet: str, val: str, fl: fleet.domain.Fleet) -> str {
     if facet == "server" {
-        let n = fleetview.domain.server_name_for(fleet, val)
+        let n = fleet.domain.server_name_for(fl, val)
         if n.len() > 0 { return n } else { return val.clone() }
     }
     if path == "/alerts" && facet == "status" {
@@ -133,8 +134,8 @@ fn chip_label(path: str, facet: str, val: str, fleet: fleetview.domain.Fleet) ->
     }
     if facet == "level" {
         if val == "healthy" { return "Healthy" }
-        if val == "warning" { return "Warning ${fleetview.domain.DISK_WARNING}–${fleetview.domain.DISK_CRITICAL - 1}%" }
-        if val == "critical" { return "Critical ≥${fleetview.domain.DISK_CRITICAL}%" }
+        if val == "warning" { return "Warning ${fleet.domain.DISK_WARNING}–${fleet.domain.DISK_CRITICAL - 1}%" }
+        if val == "critical" { return "Critical ≥${fleet.domain.DISK_CRITICAL}%" }
     }
     if facet == "kind" {
         if val == "server-offline" { return "Server offline" }
@@ -144,21 +145,21 @@ fn chip_label(path: str, facet: str, val: str, fleet: fleetview.domain.Fleet) ->
     val.clone()
 }
 
-fn csv_chip_group(mut b: http.HtmlBuf, path: str, f: fleetview.domain.Filter, facet: str, selected: str, fleet: fleetview.domain.Fleet) {
-    let clean = fleetview.domain.csv_clean(selected)
+fn csv_chip_group(mut b: http.HtmlBuf, path: str, f: fleet.domain.Filter, facet: str, selected: str, fl: fleet.domain.Fleet) {
+    let clean = fleet.domain.csv_clean(selected)
     if clean.len() == 0 { return }
     for val in clean.split(",") {
         let v = val.trim()
         if v.len() == 0 { continue }
         let next = f.clone()
-        let toggled = fleetview.domain.csv_toggle(clean, v)
+        let toggled = fleet.domain.csv_toggle(clean, v)
         if facet == "status" { next.status = toggled }
         else if facet == "priority" { next.priority = toggled }
         else if facet == "level" { next.level = toggled }
         else if facet == "kind" { next.kind = toggled }
         else if facet == "sgroup" { next.sgroup = toggled }
         else if facet == "server" { next.server = toggled }
-        let lbl = chip_label(path, facet, v, fleet)
+        let lbl = chip_label(path, facet, v, fl)
         b.open("a", [("class", "active-chip"), ("href", filter_url(path, next)), ("title", "Remove filter"), ("aria-label", "Remove filter ${lbl}")])
         b.elem("span", [], lbl)
         b.elem("span", [("class", "x"), ("aria-hidden", "true")], "×")
@@ -166,8 +167,8 @@ fn csv_chip_group(mut b: http.HtmlBuf, path: str, f: fleetview.domain.Filter, fa
     }
 }
 
-pub fn filter_chips(mut b: http.HtmlBuf, path: str, f: fleetview.domain.Filter, facets: str, fleet: fleetview.domain.Fleet) {
-    if !fleetview.domain.has_active_filters(f) { return }
+pub fn filter_chips(mut b: http.HtmlBuf, path: str, f: fleet.domain.Filter, facets: str, fl: fleet.domain.Fleet) {
+    if !fleet.domain.has_active_filters(f) { return }
     b.open("div", [("class", "active-chips")])
     if f.q.trim().len() > 0 {
         let next = f.clone()
@@ -179,12 +180,12 @@ pub fn filter_chips(mut b: http.HtmlBuf, path: str, f: fleetview.domain.Filter, 
     }
     for facet in facets.split(",") {
         let fk = facet.trim()
-        if fk == "status" { csv_chip_group(mut b, path, f, fk, f.status, fleet) }
-        else if fk == "priority" { csv_chip_group(mut b, path, f, fk, f.priority, fleet) }
-        else if fk == "level" { csv_chip_group(mut b, path, f, fk, f.level, fleet) }
-        else if fk == "kind" { csv_chip_group(mut b, path, f, fk, f.kind, fleet) }
-        else if fk == "sgroup" { csv_chip_group(mut b, path, f, fk, f.sgroup, fleet) }
-        else if fk == "server" { csv_chip_group(mut b, path, f, fk, f.server, fleet) }
+        if fk == "status" { csv_chip_group(mut b, path, f, fk, f.status, fl) }
+        else if fk == "priority" { csv_chip_group(mut b, path, f, fk, f.priority, fl) }
+        else if fk == "level" { csv_chip_group(mut b, path, f, fk, f.level, fl) }
+        else if fk == "kind" { csv_chip_group(mut b, path, f, fk, f.kind, fl) }
+        else if fk == "sgroup" { csv_chip_group(mut b, path, f, fk, f.sgroup, fl) }
+        else if fk == "server" { csv_chip_group(mut b, path, f, fk, f.server, fl) }
     }
     if f.tag.trim().len() > 0 {
         let next = f.clone()
@@ -207,9 +208,9 @@ pub fn shell(
     section_href: str,
     leaf: str,
     path: str,
-    fleet: fleetview.domain.Fleet,
-    alerts: Vec<fleetview.domain.Alert>,
-    f: fleetview.domain.Filter,
+    fl: fleet.domain.Fleet,
+    alerts: Vec<fleet.domain.Alert>,
+    f: fleet.domain.Filter,
     active_nav: str,
     active_server: str,
     has_custom: bool,
@@ -241,7 +242,7 @@ pub fn shell(
     b.close("label")
 
     b.open("div", [("class", "app-shell")])
-    render_sidebar(mut b, fleet, alerts.len(), active_nav, active_server, f, path, has_custom)
+    render_sidebar(mut b, fl, alerts.len(), active_nav, active_server, f, path, has_custom)
 
     b.open("div", [("class", "main-col")])
     b.open("header", [("class", "topbar")])
@@ -355,6 +356,27 @@ pub fn shell(
 
     b.close("div")
     b.close("div")
+
+    // Dev-only fixture switch (empty f.data_mode in production/Pages -> nothing emitted).
+    if f.data_mode.len() > 0 {
+        b.open("nav", [("class", "data-switch"), ("aria-label", "Preview dataset")])
+        let modes: Vec<(str, str)> = [("demo", "Demo data"), ("worst", "Worst case"), ("empty", "Empty"), ("one", "One"), ("many", "1,000 rows")]
+        for m in modes {
+            let cur = f.data_mode == m.0
+            let tf = f.clone()
+            tf.data_mode = m.0.clone()
+            let attrs: Vec<(str, str)> = if cur {
+                [("href", filter_url(path, tf)), ("class", "is-on"), ("aria-current", "true")]
+            } else {
+                [("href", filter_url(path, tf))]
+            }
+            b.open("a", attrs)
+            b.text(m.1)
+            b.close("a")
+        }
+        b.close("nav")
+    }
+
     b.close("body")
     b.close("html")
     b.finish()

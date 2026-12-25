@@ -4,7 +4,7 @@
 /// escapes text and attribute values, refuses `on*` handlers and unsafe URLs, and
 /// never emits `<script>` or `<style>`. SVG leaf elements are always emitted with
 /// paired `b.open` + `b.close` so no shape swallows its siblings.
-namespace fleetview.ui
+namespace fleet.ui
 
 pub fn hidden_input(mut b: http.HtmlBuf, name: str, value: str) {
     b.void_elem("input", [("type", "hidden"), ("name", name.clone()), ("value", value.clone())])
@@ -117,8 +117,8 @@ pub fn pri_stamp(mut b: http.HtmlBuf, priority: str) {
 }
 
 pub fn pri_stamp_seed(mut b: http.HtmlBuf, priority: str, seed_text: str) {
-    let p = fleetview.domain.resolve_priority(priority)
-    let title = fleetview.domain.priority_label(p)
+    let p = fleet.domain.resolve_priority(priority)
+    let title = fleet.domain.priority_label(p)
     if p == "P1" {
         b.open("span", [("class", "pri-stamp${seed_class(seed_text)}"), ("title", title)])
         b.text("P1")
@@ -365,7 +365,7 @@ priv fn chev_svg(mut b: http.HtmlBuf, cls: str, up: bool) {
 /// (underline segment strip with crimson active underline; POST buttons keep aria-pressed).
 pub fn pri_seg(mut b: http.HtmlBuf, kind: str, id: str, current: str, return_to: str) {
     b.open("div", [("class", "pri-seg"), ("role", "group"), ("aria-label", "Set priority")])
-    for p in fleetview.domain.PRIORITIES {
+    for p in fleet.domain.PRIORITIES {
         b.open("form", [("method", "post"), ("action", "/priorities/set")])
         hidden_input(mut b, "kind", kind)
         hidden_input(mut b, "id", id)
@@ -373,7 +373,7 @@ pub fn pri_seg(mut b: http.HtmlBuf, kind: str, id: str, current: str, return_to:
         hidden_input(mut b, "return", return_to)
         let on = current == p
         let cls = if on { "pri-btn is-on" } else { "pri-btn" }
-        b.open("button", [("type", "submit"), ("class", cls), ("title", fleetview.domain.priority_description(p)), ("aria-label", fleetview.domain.priority_label(p)), ("aria-pressed", if on { "true" } else { "false" })])
+        b.open("button", [("type", "submit"), ("class", cls), ("title", fleet.domain.priority_description(p)), ("aria-label", fleet.domain.priority_label(p)), ("aria-pressed", if on { "true" } else { "false" })])
         b.text(p)
         b.close("button")
         b.close("form")
@@ -384,25 +384,26 @@ pub fn pri_seg(mut b: http.HtmlBuf, kind: str, id: str, current: str, return_to:
 /// Compact table priority cell: Blood stamp button opening a native HTML
 /// popover (`popover="auto"`) in the top layer — light-dismiss, Escape close,
 /// one-at-a-time, never clipped by table cells or viewport edges. Zero JS.
-pub fn pri_menu(mut b: http.HtmlBuf, kind: str, id: str, current: str, return_to: str) {
-    let pid = "pri-${kind}-${id}"
+pub fn pri_menu(mut b: http.HtmlBuf, kind: str, id: str, current: str, return_to: str, server_id: str = "") {
+    let pid = "pri-${kind}-${fleet.domain.dom_id(server_id)}-${fleet.domain.dom_id(id)}"
     b.open("div", [("class", "pri-menu")])
-    b.open("button", [("type", "button"), ("class", "pri-trigger"), ("popovertarget", pid.clone()), ("title", "Change priority — ${fleetview.domain.priority_label(current)}"), ("aria-label", "Change priority — ${fleetview.domain.priority_label(current)}")])
+    b.open("button", [("type", "button"), ("class", "pri-trigger"), ("popovertarget", pid.clone()), ("title", "Change priority — ${fleet.domain.priority_label(current)}"), ("aria-label", "Change priority — ${fleet.domain.priority_label(current)}")])
     pri_stamp_seed(mut b, current, id)
     chev_svg(mut b, "pri-chev", false)
     b.close("button")
     b.open("div", [("class", "pri-pop"), ("id", pid.clone()), ("popover", "auto"), ("role", "group"), ("aria-label", "Set priority")])
     b.elem("div", [("class", "pri-pop-label")], "Set priority")
-    for p in fleetview.domain.PRIORITIES {
+    for p in fleet.domain.PRIORITIES {
         b.open("form", [("method", "post"), ("action", "/priorities/set"), ("class", "pri-pop-form")])
         hidden_input(mut b, "kind", kind)
         hidden_input(mut b, "id", id)
+        if server_id.len() > 0 { hidden_input(mut b, "server_id", server_id) }
         hidden_input(mut b, "priority", p)
         hidden_input(mut b, "return", return_to)
         let on = current == p
         b.open("button", [("type", "submit"), ("class", if on { "pri-pop-item is-current" } else { "pri-pop-item" }), ("aria-pressed", if on { "true" } else { "false" })])
         pri_stamp(mut b, p)
-        b.elem("span", [("class", "pri-pop-name")], fleetview.domain.priority_name(p))
+        b.elem("span", [("class", "pri-pop-name")], fleet.domain.priority_name(p))
         if on {
             b.elem("span", [("class", "pri-pop-check"), ("aria-hidden", "true")], "✓")
         }
@@ -424,10 +425,10 @@ priv fn mbar_dec1(t: u64) -> str {
 }
 
 
-/// `MiniBars` bar component: 0-anchored solid bars
-/// in a 100x100 viewBox with `preserveAspectRatio="none"`, minHeight 5 units,
-/// zero buckets omitted, and opacity ramp `0.3 + 0.7*ratio`. Single Blood crimson
-/// ink via external CSS `color` + `fill="currentColor"`.
+/// `MiniBars` bar component: 0-anchored solid bars in a 100x100 viewBox
+/// (`preserveAspectRatio="none"`). When `max_val > 0`, bar heights are exact shares of
+/// `max_val` (e.g. 100 for 0-100% series, group total for count series); `max_val == 0`
+/// scales to the window peak. Zero buckets omitted, min 5-unit floor only for nonzero values.
 pub fn mini_bars(mut b: http.HtmlBuf, spec: SparkSpec) {
     let values = spec.values.clone()
     if values.len() < 2 { return }
@@ -466,20 +467,25 @@ pub fn mini_bars(mut b: http.HtmlBuf, spec: SparkSpec) {
 
 /// Clear trend badge: SVG direction arrow + magnitude (absolute count, or `pp`
 /// for percentage-point change), `sr-only` phrase and full-sentence tooltip.
-pub fn trend_badge(mut b: http.HtmlBuf, d: fleetview.domain.TrendDelta) {
+pub fn trend_badge(mut b: http.HtmlBuf, d: fleet.domain.TrendDelta) {
     let tcls = if d.tone == "good" { "d-good" } else if d.tone == "bad" { "d-bad" } else { "d-muted" }
     b.open("span", [("class", "delta ${tcls}"), ("title", d.tip.clone())])
-    if d.dir == "flat" || d.magnitude == 0 {
-        b.elem("span", [("class", "sr-only")], "Unchanged")
+    if !d.has_data {
+        b.elem("span", [("class", "sr-only")], "Not enough history")
+        b.elem("span", [], "—")
+    } else if d.dir == "flat" || d.magnitude == 0 {
+        b.elem("span", [("class", "sr-only")], if d.is_pp { "Unchanged (0 percentage points)" } else { "Unchanged" })
         b.elem("span", [], "0")
+        if d.is_pp {
+            b.elem("span", [("class", "pp-unit"), ("aria-hidden", "true")], "pp")
+        }
     } else {
         let acls = if d.dir == "up" { "delta-arrow is-up" } else { "delta-arrow" }
         b.open("svg", [("class", acls), ("viewBox", "0 0 10 10"), ("width", "10"), ("height", "10"), ("fill", "none"), ("stroke", "currentColor"), ("stroke-width", "1.6"), ("stroke-linecap", "round"), ("stroke-linejoin", "round"), ("aria-hidden", "true")])
         b.open("path", [("d", "M5 1.5v7M2.3 6 5 8.7 7.7 6")])
         b.close("path")
         b.close("svg")
-        let unit_word = if d.is_pp { "percentage points" } else { "" }
-        b.elem("span", [("class", "sr-only")], "${d.dir} ${d.magnitude} ${unit_word}")
+        b.elem("span", [("class", "sr-only")], "${d.dir} ${d.magnitude} ${d.unit}")
         b.elem("span", [], "${d.magnitude}")
         if d.is_pp {
             b.elem("span", [("class", "pp-unit"), ("aria-hidden", "true")], "pp")
@@ -488,7 +494,7 @@ pub fn trend_badge(mut b: http.HtmlBuf, d: fleetview.domain.TrendDelta) {
     b.close("span")
 }
 
-pub fn sort_th(mut b: http.HtmlBuf, label: str, key: str, f: fleetview.domain.Filter, href: str, numeric: bool, extra_cls: str = "", natural_desc: bool = false) {
+pub fn sort_th(mut b: http.HtmlBuf, label: str, key: str, f: fleet.domain.Filter, href: str, numeric: bool, extra_cls: str = "", natural_desc: bool = false) {
     let active = f.sort == key || (f.sort.len() == 0 && key == "priority")
     let link_cls = if active { "sort-link is-sorted" } else { "sort-link" }
     let is_desc = if active { f.dir == "desc" } else { natural_desc }
@@ -509,7 +515,7 @@ pub fn sort_th(mut b: http.HtmlBuf, label: str, key: str, f: fleetview.domain.Fi
 /// Filter group (plain, non-collapsible): only the outer Filters component
 /// collapses via its header button. Inner groups show label, optional selected
 /// count badge and checkbox rows directly.
-pub fn checkbox_group(mut b: http.HtmlBuf, name: str, title: str, options: Vec<fleetview.domain.FacetOption>) {
+pub fn checkbox_group(mut b: http.HtmlBuf, name: str, title: str, options: Vec<fleet.domain.FacetOption>) {
     let selected_count: u64 = 0
     for opt in options {
         if opt.checked { selected_count += 1 }
@@ -540,7 +546,7 @@ pub fn checkbox_group(mut b: http.HtmlBuf, name: str, title: str, options: Vec<f
 /// Multi-select checklist dropdown (zero JS): <details> popover containing
 /// checkboxes inside the page's GET filter form, with Select all / Clear links
 /// and an Apply button that submits the checked items together.
-pub fn select_dd(mut b: http.HtmlBuf, name: str, title: str, all_label: str, options: Vec<fleetview.domain.FacetOption>, clear_href: str, all_href: str) {
+pub fn select_dd(mut b: http.HtmlBuf, name: str, title: str, all_label: str, options: Vec<fleet.domain.FacetOption>, clear_href: str, all_href: str) {
     let sel_labels: Vec<str> = []
     for opt in options {
         if opt.checked { sel_labels.push(opt.label.clone()) }
@@ -614,7 +620,7 @@ pub fn select_dd(mut b: http.HtmlBuf, name: str, title: str, all_label: str, opt
 /// carried in the picker form's hidden keepers. Checking boxes and pressing
 /// `Apply selection` submits the outer main filter form (which omits `fq`),
 /// applying all checked servers and closing the dropdown.
-pub fn server_dd(mut b: http.HtmlBuf, picker_form_id: str, title: str, all_label: str, fq: str, open_flag: bool, full_options: Vec<fleetview.domain.FacetOption>, clear_href: str, all_href: str, clear_fq_href: str) {
+pub fn server_dd(mut b: http.HtmlBuf, picker_form_id: str, title: str, all_label: str, fq: str, open_flag: bool, full_options: Vec<fleet.domain.FacetOption>, clear_href: str, all_href: str, clear_fq_href: str) {
     let sel_labels: Vec<str> = []
     for opt in full_options {
         if opt.checked { sel_labels.push(opt.label.clone()) }
@@ -631,7 +637,7 @@ pub fn server_dd(mut b: http.HtmlBuf, picker_form_id: str, title: str, all_label
     }
     let full_list = std.text.join(sel_labels, ", ")
     let trig_cls = if !is_all { "filter-dd-trigger is-set" } else { "filter-dd-trigger" }
-    let shown = fleetview.domain.filter_facet_options(full_options, fq)
+    let shown = fleet.domain.filter_facet_options(full_options, fq)
 
     b.open("div", [("class", "f-select-group")])
     b.elem("span", [("class", "f-select-label")], title)

@@ -2,9 +2,9 @@
 /// cards with state distribution bars, clickable state counts, and reachable-only
 /// CPU / memory averages with real 12-interval crimson MiniBars trends.
 /// Pure function over domain values — zero JS, strict-CSP external CSS classes.
-namespace fleetview.ui
+namespace fleet.ui
 
-priv fn group_state_bar(mut b: http.HtmlBuf, g: fleetview.domain.GroupSummary) {
+priv fn group_state_bar(mut b: http.HtmlBuf, g: fleet.domain.GroupSummary) {
     b.open("div", [("class", "gs-bar")])
     b.open("svg", [("class", "gs-bar-svg"), ("viewBox", "0 0 1000 8"), ("preserveAspectRatio", "none"), ("aria-hidden", "true")])
     if g.total > 0 {
@@ -67,8 +67,8 @@ priv fn group_metric(mut b: http.HtmlBuf, label: str, avg: u64, reachable: u64, 
     if reachable > 0 {
         mini_bars(mut b, SparkSpec {
             values: series.clone(),
-            max_val: 0,
-            tip: "${label} among ${reachable} reachable servers in ${gname} over the last hour (now ${avg}%, relative bar heights)",
+            max_val: 100,
+            tip: "${label} among ${reachable} reachable servers in ${gname} over the last hour on 0-100% scale (now ${avg}%)",
         })
     } else {
         b.elem("div", [("class", "gs-no-bars")], "No live telemetry")
@@ -78,7 +78,7 @@ priv fn group_metric(mut b: http.HtmlBuf, label: str, avg: u64, reachable: u64, 
     b.close("div")
 }
 
-priv fn group_card(mut b: http.HtmlBuf, g: fleetview.domain.GroupSummary) {
+priv fn group_card(mut b: http.HtmlBuf, g: fleet.domain.GroupSummary) {
     b.open("article", [("class", "panel gs-card")])
     b.open("div", [("class", "gs-head")])
     b.open("a", [("class", "gs-name"), ("href", build_href("/servers", [("sgroup", g.name.clone())]))])
@@ -121,11 +121,11 @@ priv fn group_card(mut b: http.HtmlBuf, g: fleetview.domain.GroupSummary) {
     b.close("article")
 }
 
-pub fn groups_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.domain.Alert>, f: fleetview.domain.Filter, has_custom: bool) -> http.SafeHtml {
+pub fn groups_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: fleet.domain.Filter, has_custom: bool) -> http.SafeHtml {
     let b = http.HtmlBuf.with_capacity(98304)
     let sort_key = if f.sort.len() > 0 { f.sort.clone() } else { "issues" }
     let eff_dir = if f.sort == "" { "desc" } else { f.dir.clone() }
-    let groups = fleetview.domain.group_summaries(fleet, alerts, sort_key, eff_dir)
+    let groups = fleet.domain.group_summaries(fl, alerts, sort_key, eff_dir)
 
     let total_groups = groups.len()
     let healthy: u64 = 0
@@ -137,7 +137,7 @@ pub fn groups_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.domain.A
         else { healthy += 1 }
     }
 
-    page_head(mut b, "Server groups", "${total_groups} main-tag groups · ${fleet.servers.len()} Windows servers · first tag is main tag · averages among reachable", "All servers", "/servers")
+    page_head(mut b, "Server groups", "${total_groups} main-tag groups · ${fl.servers.len()} Windows servers · first tag is main tag · averages among reachable", "All servers", "/servers")
 
     // Posture summary strip (typographic cells, no filler pills)
     b.open("div", [("class", "gs-summary"), ("role", "group"), ("aria-label", "Group posture summary")])
@@ -180,5 +180,5 @@ pub fn groups_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.domain.A
     }
     b.close("div")
 
-    shell("Server groups — Fleet", "Groups", "/groups", "", "/groups", fleet, alerts, f, "groups", "", has_custom, b.finish())
+    shell("Server groups — Fleet", "Groups", "/groups", "", "/groups", fl, alerts, f, "groups", "", has_custom, b.finish())
 }

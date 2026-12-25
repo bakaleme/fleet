@@ -1,15 +1,15 @@
 /// Pure Blood static-site exporter for GitHub Pages (writes `site/` locally; published to `gh-pages` branch root).
 ///
-/// Renders the real `FleetviewApp` in-process via `http.TestReq` + `http.call_req`
+/// Renders the real `FleetApp` in-process via `http.TestReq` + `http.call_req`
 /// (zero sockets), crawls internal GET links up to a bounded page cap, rewrites
 /// links and asset URLs to relative paths (works under any GitHub Pages repo
 /// subpath or `file://`), neutralizes POST forms for static hosting, embeds CSP
 /// meta and writes `.nojekyll`, `404.html` and `/api/summary.json`.
 ///
 /// Run from `prototype/`:
-///   blood run fleetview.sitegen.main
+///   blood run fleet.sitegen.main
 /// or set `SITE_OUT_DIR` to an alternate output folder.
-namespace fleetview.sitegen
+namespace fleet.sitegen
 
 priv struct SitePage {
     url: str
@@ -41,7 +41,7 @@ priv fn canonical_url(raw: str) -> str {
     let parts: Vec<str> = []
     for pair in pairs {
         if pair.0 == "notice" || pair.0 == "open_dd" || pair.0 == "fq" { continue }
-        parts.push("${fleetview.domain.url_encode(pair.0)}=${fleetview.domain.url_encode(pair.1)}")
+        parts.push("${fleet.domain.url_encode(pair.0)}=${fleet.domain.url_encode(pair.1)}")
     }
     if parts.len() == 0 { return path }
     "${path}?${std.text.join(parts, "&")}"
@@ -313,14 +313,14 @@ priv fn export_assets(out_root: str) needs { std.sys.Fs } fails { std.sys.IoErro
 """
     write_out_text(out_root, "static/styles.css", "${rel_css}${bar_css}")?
 
-    for id in fleetview.ui.theme_choices() {
+    for id in fleet.ui.theme_choices() {
         let from_p = "static/themes/${id}.css"
         let to_p = "${out_root}/static/themes/${id}.css"
         std.sys.Fs.copy_file(from_p, to_p)?
     }
 
     std.sys.Fs.copy_file("static/favicon.svg", "${out_root}/static/favicon.svg")?
-    for icon_name in fleetview.ui.icon_names() {
+    for icon_name in fleet.ui.icon_names() {
         std.sys.Fs.copy_file("static/icons/${icon_name}.svg", "${out_root}/static/icons/${icon_name}.svg")?
     }
     let fonts = extract_between(rel_css, "url(\"fonts/", "\")")
@@ -345,7 +345,7 @@ priv fn run_export() -> u8 needs { http.App, std.sys.Fs, std.sys.Env, std.sys.St
             queue.push(canonical_url("${b}?theme=crimson-light"))
             queue.push(canonical_url("${b}?theme=high-contrast"))
         }
-        let sf = fleetview.domain.sample_fleet()
+        let sf = fleet.domain.sample_fleet()
         for s in sf.servers {
             queue.push("/servers/${s.id}")
         }
@@ -445,7 +445,7 @@ priv fn next_extra_name(pages: Vec<SitePage>) -> str {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+    provide { std.sys.Host, fleet.store.FleetStore.InMemory, fleet.web.FleetApp } {
         run_export()
     }
 }

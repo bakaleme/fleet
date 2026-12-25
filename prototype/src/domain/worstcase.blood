@@ -1,0 +1,266 @@
+/// Dev-only worst-case fixtures for the `break-ui` review switch.
+/// Activated only when server runs with `FLEET_DEV_DATA_SWITCH=1`; never used by
+/// Pages static export or production default. Values are plausible Windows/Nagios
+/// names and schema limits (`MAX_TAGS`/`MAX_TAG_LEN`), never random garbage strings.
+namespace fleet.domain
+
+/// Normalize `?data=` param to one of the 5 toggle states.
+pub fn dev_data_mode(raw: str) -> str {
+    if raw == "worst" || raw == "empty" || raw == "one" || raw == "many" { return raw.clone() }
+    "demo"
+}
+
+pub fn dev_fleet(mode: str) -> Fleet {
+    if mode == "empty" {
+        return Fleet { servers: [], services: [], disks: [] }
+    }
+    if mode == "one" { return one_fleet() }
+    if mode == "many" { return many_fleet() }
+    worst_fleet()
+}
+
+priv fn one_fleet() -> Fleet {
+    let base = sample_fleet()
+    let s = base.servers[0].clone()
+    s.id = "srv-only01"
+    s.name = "WIN-ONLY01"
+    s.status = "online"
+    s.priority = "P1"
+    s.tags = ["Prod"]
+    s.cpu = 48
+    s.ram = 52
+    s.uptime_hours = 0 // freshly rebooted (<1h) -> tests format_uptime(0)
+    s.cpu_history = [46, 47, 48, 47, 48]
+    s.ram_history = [50, 51, 51, 52, 52]
+
+    let svc = base.services[0].clone()
+    svc.id = "svc-only01-1"
+    svc.server_id = s.id.clone()
+    svc.status = "running"
+
+    let dsk = base.disks[0].clone()
+    dsk.id = "dsk-only01-c"
+    dsk.server_id = s.id.clone()
+    dsk.used_gb = dsk.total_gb / 2
+    dsk.low_since_minutes = 0
+
+    Fleet {
+        servers: [s],
+        services: [svc],
+        disks: [dsk],
+        // Explicit fixture histories with last-step delta of 1 to exercise pluralization ("Down 1 ...").
+        reach_history: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1],
+        alert_history: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1],
+        service_history: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1],
+        disk_low_history: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+        storage_history: [50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50],
+        p1_history: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1],
+    }
+}
+
+/// Mixed realistic worst case: 64 servers with long FQDNs, 1-char names, missing
+/// metadata, 12-tag walls, commas/reserved words in tags, non-ASCII names, offline
+/// hosts with last-known services, mixed history lengths (0/1/4/12/24 points),
+/// disk threshold boundaries (84.5%, 85%, 91.5%, 92%) and unknown capacity (0 GB).
+priv fn worst_fleet() -> Fleet {
+    let base = sample_fleet()
+    let servers: Vec<Server> = []
+    let services: Vec<Service> = []
+    let disks: Vec<Disk> = []
+    let statuses: Vec<str> = ["online", "online", "warning", "offline"]
+    let prios: Vec<str> = ["P1", "P2", "P3", "P4"]
+
+    for i in 0..64u64 {
+        let s = base.servers[i % base.servers.len()].clone()
+        s.id = "srv-wc-${i}"
+        s.name = "WIN-NODE${i}.corp.example.com"
+        s.status = statuses[i % 4].clone()
+        s.priority = prios[i % 4].clone()
+        s.tags = ["Prod"]
+        s.cpu = 35 + (i % 50)
+        s.ram = 40 + (i % 45)
+        s.uptime_hours = 100 + i
+        s.last_check_minutes = 2
+        s.offline_since_minutes = 0
+        s.cpu_history = [42, 44, 41, 45, 48, 46, 44, 47, 49, 50, 48, 52]
+        s.ram_history = [50, 51, 52, 51, 53, 54, 53, 52, 55, 54, 56, 55]
+        if s.status == "offline" {
+            s.offline_since_minutes = 47 + i
+            s.cpu_history = []
+            s.ram_history = []
+        }
+
+        // Spread distinct catalog cases across first rows instead of stacking row 0.
+        if i == 0 {
+            s.name = "winsqlserverproductionclusterfrankfurtnode01standbyalwaysonag01.corp.example.com"
+            s.role = "SQL Server Database Engine Always On Availability Group Replica"
+            s.cpu = 96
+            s.priority = "P1"
+            s.tags = ["Core"]
+        } else if i == 1 {
+            s.name = "J"
+            s.id = "srv-wc-j"
+            s.role = ""
+            s.ip = ""
+            s.location = ""
+            s.os_version = ""
+            s.cpu_history = [40, 55] // 2-point history with large swing
+        } else if i == 2 {
+            s.name = "WIN-DB-PROD-CLUSTER01.contoso.example.com"
+            s.id = "srv-wc-fqdn"
+            s.role = "Datenbankserver Überwachung Produktion"
+            s.tags = ["QA, Ops"] // comma inside main tag vs CSV sgroup
+        } else if i == 3 {
+            s.name = "srv-münchen01.example.com"
+            s.tags = ["all"] // reserved CSV token
+            s.status = "warning"
+        } else if i == 4 {
+            s.name = "王秀英-北京数据库服务器01.example.com"
+            s.tags = ["王秀英"]
+        } else if i == 5 {
+            s.name = "srv2"
+            s.tags = ["Untagged"] // literal tag colliding with Untagged fallback
+        } else if i == 6 {
+            s.name = "srv10"
+            s.tags = ["*"] // CSV wildcard token
+        } else if i == 7 {
+            // 12 max-length (24-char) tags on one server
+            s.tags = [
+                "Benachrichtigungseinstel", "Datenbankproduktion01", "ÜberwachungProduktion01",
+                "ClusterFrankfurtNord01", "SicherungTäglichVoll01", "Hochverfügbarkeit01",
+                "Notfallbereitschaft01", "LastverteilungPrimär1", "WartungsfensterNacht1",
+                "DR-StandortFrankfurt1", "Katastrophenschutz01", "PerformanceAnalyse01",
+            ]
+        } else if i == 8 {
+            // Cold-start partial history (4 real samples) on healthy server
+            s.cpu_history = [40, 52, 58, 62]
+            s.ram_history = [55, 56, 57, 58]
+        } else if i == 9 {
+            // Single sample history (<2 points)
+            s.cpu_history = [73]
+            s.ram_history = [66]
+        } else if i == 10 {
+            // Over-long history (>12 samples)
+            s.cpu_history = [91, 90, 92, 91, 90, 92, 91, 90, 91, 92, 90, 91, 20, 21, 22, 21, 20, 22, 21, 20, 22, 21, 20, 22]
+            s.ram_history = [20, 21, 20, 21, 22, 20, 21, 20, 22, 21, 20, 21, 22, 20, 21, 20, 21, 22, 20, 21, 20, 21, 20, 22]
+        } else if i == 11 {
+            // Untagged server -> Untagged fallback bucket next to real "Untagged" tag above
+            s.tags = []
+        } else if i == 12 {
+            // Offline host with stale/leftover timers
+            s.status = "offline"
+            s.offline_since_minutes = 2879 // 47h59m -> format_span(2879) == "1d"
+            s.cpu_history = []
+            s.ram_history = []
+        }
+
+        let sid = s.id.clone()
+        for k in 0..3u64 {
+            services.push(make_service(base.services[k % base.services.len()], sid, i, k))
+        }
+        for k in 0..2u64 {
+            disks.push(make_disk(base.disks[k % base.disks.len()], sid, i, k))
+        }
+        servers.push(s)
+    }
+
+    Fleet {
+        servers: servers,
+        services: services,
+        disks: disks,
+        reach_history: base.reach_history.clone(),
+        alert_history: base.alert_history.clone(),
+        service_history: base.service_history.clone(),
+        disk_low_history: base.disk_low_history.clone(),
+        storage_history: base.storage_history.clone(),
+        p1_history: base.p1_history.clone(),
+    }
+}
+
+priv fn make_service(t: Service, server_id: str, si: u64, k: u64) -> Service {
+    let s = t.clone()
+    s.id = "svc-wc-${si}-${k}"
+    s.server_id = server_id.clone()
+    if si == 1 && k == 0 {
+        s.display_name = "SQL Server Database Engine (MSSQLSERVERPROD01) <b>Primary</b> & Agent"
+        s.name = "MSSQLSERVER$$PRODINSTANCE01"
+    } else if si == 2 && k == 0 {
+        s.display_name = "Sicherung Überprüfen (Äpfel) Nachts"
+        s.name = "BackupÜberwachung"
+    } else if si % 3 == 0 {
+        s.status = "stopped"
+        s.stopped_since_minutes = 2879
+        s.display_name = "SQL Server Agent (Instance01) Background Synchronization Service"
+    } else if si % 5 == 0 {
+        s.status = "paused"
+        s.stopped_since_minutes = 120 // duration set on non-stopped row (timer label guard test)
+    } else {
+        s.status = "running"
+        s.stopped_since_minutes = if k == 1 { 95u64 } else { 0u64 }
+    }
+    s
+}
+
+priv fn make_disk(t: Disk, server_id: str, si: u64, k: u64) -> Disk {
+    let d = t.clone()
+    d.id = "dsk-wc-${si}-${k}"
+    d.server_id = server_id.clone()
+    d.letter = if k == 0 { "C" } else { "D" }
+    d.total_gb = 200
+    if si == 4 && k == 0 {
+        d.used_gb = 0 // unknown capacity -> tests 0% Healthy conflation
+        d.total_gb = 0
+        d.label = "Unmapped Volume <b>&amp;</b>"
+        d.low_since_minutes = 0
+    } else if si == 5 && k == 0 {
+        d.used_gb = 169 // 84.5% exact -> tests round vs floor at 85 boundary
+    } else if si == 6 && k == 0 {
+        d.used_gb = 170 // exactly 85%
+        d.low_since_minutes = 120
+    } else if si == 7 && k == 0 {
+        d.used_gb = 183 // 91.5% exact -> 92 rounding boundary
+    } else if si == 8 && k == 0 {
+        d.used_gb = 184 // 92% exact
+    } else if si == 9 && k == 0 {
+        d.used_gb = 100 // 50% healthy with leftover timer
+        d.low_since_minutes = 120
+    } else {
+        d.used_gb = 120 + (si % 60)
+        d.low_since_minutes = 0
+    }
+    d
+}
+
+/// 1,000-server scale fixture: 4,000 services, 3,000 disks — proves pagination/DOM limits.
+priv fn many_fleet() -> Fleet {
+    let base = sample_fleet()
+    let servers: Vec<Server> = []
+    let services: Vec<Service> = []
+    let disks: Vec<Disk> = []
+    for i in 0..1000u64 {
+        let s = base.servers[i % base.servers.len()].clone()
+        s.id = "srv-m-${i}"
+        s.name = "WIN-APP${i}.production.example.com"
+        s.status = if i % 50 == 0 { "offline" } else if i % 11 == 0 { "warning" } else { "online" }
+        s.priority = if i % 20 == 0 { "P1" } else if i % 4 == 0 { "P2" } else { "P3" }
+        s.tags = ["Core"]
+        if i % 2 == 1 { s.tags = ["Prod"] }
+        s.cpu_history = [42, 44, 43, 45, 46, 44, 47, 48, 46, 49, 50, 48]
+        s.ram_history = [55, 56, 55, 57, 56, 58, 57, 59, 58, 60, 59, 61]
+        let sid = s.id.clone()
+        for k in 0..4u64 { services.push(make_service(base.services[k % base.services.len()], sid, i, k)) }
+        for k in 0..3u64 { disks.push(make_disk(base.disks[k % base.disks.len()], sid, i, k)) }
+        servers.push(s)
+    }
+    Fleet {
+        servers: servers,
+        services: services,
+        disks: disks,
+        reach_history: base.reach_history.clone(),
+        alert_history: base.alert_history.clone(),
+        service_history: base.service_history.clone(),
+        disk_low_history: base.disk_low_history.clone(),
+        storage_history: base.storage_history.clone(),
+        p1_history: base.p1_history.clone(),
+    }
+}

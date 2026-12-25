@@ -3,7 +3,7 @@
 ///
 /// Pure Blood with zero IO and zero HTTP/HTML dependencies. Sample fixture data
 /// lives in `sample.blood`; filtering, faceted counts and sorting live in `query.blood`.
-namespace fleetview.domain
+namespace fleet.domain
 
 pub const PRIORITIES: [str; 4] = ["P1", "P2", "P3", "P4"]
 pub const RESOURCE_WARNING: u64 = 70
@@ -82,6 +82,14 @@ pub struct Fleet {
     pub servers: Vec<Server>
     pub services: Vec<Service>
     pub disks: Vec<Disk>
+    // Explicit 60-min KPI history buffers (last point = latest recorded sample).
+    // Empty by default on fleets without recorded history (charts show "—" honestly).
+    pub reach_history: Vec<u64> = []
+    pub alert_history: Vec<u64> = []
+    pub service_history: Vec<u64> = []
+    pub disk_low_history: Vec<u64> = []
+    pub storage_history: Vec<u64> = []
+    pub p1_history: Vec<u64> = []
 }
 
 @derive(std.Json)
@@ -178,8 +186,14 @@ pub fn service_status_rank(status: str) -> u64 {
 
 pub fn disk_usage_pct(total_gb: u64, used_gb: u64) -> u64 {
     if total_gb == 0 { return 0 }
-    let pct = (used_gb * 100) / total_gb
+    let pct = (used_gb * 100 + total_gb / 2) / total_gb
     if pct > 100 { 100 } else { pct }
+}
+
+/// Disk level on the rounded integer percent; unknown capacity (`total_gb == 0`) is `unknown`, never `0% healthy`.
+pub fn disk_level_for(d: Disk) -> str {
+    if d.total_gb == 0 { return "unknown" }
+    disk_level(disk_usage_pct(d.total_gb, d.used_gb))
 }
 
 pub fn disk_free_gb(total_gb: u64, used_gb: u64) -> u64 {
@@ -191,22 +205,22 @@ pub fn disk_level(pct: u64) -> str {
 }
 
 pub fn disk_level_label(level: str) -> str {
-    if level == "critical" { "Critical" } else if level == "warning" { "Warning" } else { "Healthy" }
+    if level == "critical" { "Critical" } else if level == "warning" { "Warning" } else if level == "healthy" { "Healthy" } else { "Unknown" }
 }
 
 pub fn metric_tone(value: u64) -> str {
     if value >= RESOURCE_CRITICAL { "critical" } else if value >= RESOURCE_WARNING { "warning" } else { "healthy" }
 }
 
-pub fn find_server(fleet: Fleet, id: str) -> Option<u64> {
-    for i in 0..fleet.servers.len() {
-        if fleet.servers[i].id == id { return .Some(i) }
+pub fn find_server(fl: Fleet, id: str) -> Option<u64> {
+    for i in 0..fl.servers.len() {
+        if fl.servers[i].id == id { return .Some(i) }
     }
     .None
 }
 
-pub fn server_status_for(fleet: Fleet, server_id: str) -> str {
-    for server in fleet.servers {
+pub fn server_status_for(fl: Fleet, server_id: str) -> str {
+    for server in fl.servers {
         if server.id == server_id { return server.status.clone() }
     }
     ""
@@ -221,19 +235,27 @@ pub fn char_count(s: str) -> u64 {
     n
 }
 
-pub fn server_name_for(fleet: Fleet, server_id: str) -> str {
-    for server in fleet.servers {
+pub fn server_name_for(fl: Fleet, server_id: str) -> str {
+    for server in fl.servers {
         if server.id == server_id { return server.name.clone() }
     }
     ""
 }
 
-pub fn build_alerts(fleet: Fleet) -> Vec<Alert> {
+priv fn host_is_offline(fl: Fleet, server_id: str) -> bool {
+    for server in fl.servers {
+        if server.id == server_id { return server.status == "offline" }
+    }
+    false
+}
+
+pub fn build_alerts(fl: Fleet) -> Vec<Alert> {
     let alerts: Vec<Alert> = []
 
-    for server in fleet.servers {
+    for server in fl.servers {
         if server.status == "offline" {
             let since = if server.offline_since_minutes > 0 { server.offline_since_minutes } else if server.last_check_minutes > 0 { server.last_check_minutes } else { 15 }
+            let ip_part = if server.ip.len() > 0 { " (${server.ip})" } else { "" }
             alerts.push(Alert {
                 id: "server-offline:${server.id}",
                 kind: "server-offline",
@@ -246,33 +268,32 @@ pub fn build_alerts(fleet: Fleet) -> Vec<Alert> {
                 entity_id: server.id.clone(),
                 entity_name: server.name.clone(),
                 title: "${server.name} is offline",
-                message: "No heartbeat received from ${server.name} (${server.ip}) for ${format_span(since)}. Metrics may be stale.",
+                message: "No heartbeat received from ${server.name}${ip_part} for ${format_span(since)}. Metrics may be stale.",
                 since_minutes: since,
                 usage_pct: 0,
             })
         }
     }
 
-    for service in fleet.services {
-        if service.status == "stopped" {
-            let sname = server_name_for(fleet, service.server_id)
+    // Host-outage suppression: stopped services on offline hosts are last-known state,
+    // not live alerts. Severity comes from technical state, never business priority.
+    for service in fl.services {
+        if service.status == "stopped" && !host_is_offline(fl, service.server_id) {
+            let sname = server_name_for(fl, service.server_id)
             if sname.len() > 0 {
-                let priority = resolve_priority(service.priority)
-                let severity = if priority == "P1" { "critical" } else if priority == "P4" { "info" } else { "warning" }
-                let sev_label = if severity == "critical" { "Critical" } else if severity == "warning" { "Warning" } else { "Info" }
                 alerts.push(Alert {
-                    id: "service-stopped:${service.id}",
+                    id: "service-stopped:${service.server_id}:${service.id}",
                     kind: "service-stopped",
                     kind_label: "Service stopped",
-                    severity: severity,
-                    severity_label: sev_label,
-                    priority: priority,
+                    severity: "critical",
+                    severity_label: "Critical",
+                    priority: resolve_priority(service.priority),
                     server_id: service.server_id.clone(),
                     server_name: sname,
                     entity_id: service.id.clone(),
                     entity_name: service.display_name.clone(),
                     title: "${service.display_name} is stopped",
-                    message: "${service.name} (${lower_ascii(service.start_type)} startup) has been stopped for ${format_span(service.stopped_since_minutes)} on ${server_name_for(fleet, service.server_id)}.",
+                    message: "${service.name} (${lower_ascii(service.start_type)} startup) has been stopped for ${format_span(service.stopped_since_minutes)} on ${sname}.",
                     since_minutes: service.stopped_since_minutes,
                     usage_pct: 0,
                 })
@@ -280,16 +301,18 @@ pub fn build_alerts(fleet: Fleet) -> Vec<Alert> {
         }
     }
 
-    for disk in fleet.disks {
+    // Unknown-capacity disks never alert as low; offline-host disks are last known, suppressed.
+    for disk in fl.disks {
+        if disk.total_gb == 0 || host_is_offline(fl, disk.server_id) { continue }
         let pct = disk_usage_pct(disk.total_gb, disk.used_gb)
         if pct >= DISK_WARNING {
-            let sname = server_name_for(fleet, disk.server_id)
+            let sname = server_name_for(fl, disk.server_id)
             if sname.len() > 0 {
                 let severity = if pct >= DISK_CRITICAL { "critical" } else { "warning" }
                 let sev_label = if severity == "critical" { "Critical" } else { "Warning" }
                 let free = disk_free_gb(disk.total_gb, disk.used_gb)
                 alerts.push(Alert {
-                    id: "disk-low:${disk.id}",
+                    id: "disk-low:${disk.server_id}:${disk.id}",
                     kind: "disk-space",
                     kind_label: "Low disk space",
                     severity: severity,
@@ -341,7 +364,7 @@ pub fn alerts_for_server(alerts: Vec<Alert>, server_id: str) -> Vec<Alert> {
     out
 }
 
-pub fn compute_stats(fleet: Fleet, alerts: Vec<Alert>) -> Stats {
+pub fn compute_stats(fl: Fleet, alerts: Vec<Alert>) -> Stats {
     let online: u64 = 0
     let warning: u64 = 0
     let offline: u64 = 0
@@ -349,7 +372,7 @@ pub fn compute_stats(fleet: Fleet, alerts: Vec<Alert>) -> Stats {
     let affected_servers: u64 = 0
     let cpu_sum: u64 = 0
     let ram_sum: u64 = 0
-    for server in fleet.servers {
+    for server in fl.servers {
         if server.status == "online" { online += 1 }
         else if server.status == "warning" { warning += 1 }
         else if server.status == "offline" { offline += 1 }
@@ -367,14 +390,14 @@ pub fn compute_stats(fleet: Fleet, alerts: Vec<Alert>) -> Stats {
             healthy_servers += 1
         }
     }
-    let reachable = fleet.servers.len() - offline
+    let reachable = fl.servers.len() - offline
     let avg_cpu = if reachable > 0 { (cpu_sum + reachable / 2) / reachable } else { 0 }
     let avg_ram = if reachable > 0 { (ram_sum + reachable / 2) / reachable } else { 0 }
 
     let running: u64 = 0
     let stopped: u64 = 0
     let paused: u64 = 0
-    for service in fleet.services {
+    for service in fl.services {
         if service.status == "running" { running += 1 }
         else if service.status == "stopped" { stopped += 1 }
         else if service.status == "paused" { paused += 1 }
@@ -385,13 +408,13 @@ pub fn compute_stats(fleet: Fleet, alerts: Vec<Alert>) -> Stats {
     let disk_critical: u64 = 0
     let total_gb: u64 = 0
     let used_gb: u64 = 0
-    for disk in fleet.disks {
+    for disk in fl.disks {
         total_gb += disk.total_gb
         used_gb += disk.used_gb
-        let level = disk_level(disk_usage_pct(disk.total_gb, disk.used_gb))
+        let level = disk_level_for(disk)
         if level == "critical" { disk_critical += 1 }
         else if level == "warning" { disk_warning += 1 }
-        else { disk_healthy += 1 }
+        else if level == "healthy" { disk_healthy += 1 }
     }
 
     let critical: u64 = 0
@@ -412,18 +435,18 @@ pub fn compute_stats(fleet: Fleet, alerts: Vec<Alert>) -> Stats {
     }
 
     Stats {
-        servers_total: fleet.servers.len(),
+        servers_total: fl.servers.len(),
         servers_online: online,
         servers_warning: warning,
         servers_offline: offline,
         servers_reachable: reachable,
         healthy_servers: healthy_servers,
         affected_servers: affected_servers,
-        services_total: fleet.services.len(),
+        services_total: fl.services.len(),
         services_running: running,
         services_stopped: stopped,
         services_paused: paused,
-        disks_total: fleet.disks.len(),
+        disks_total: fl.disks.len(),
         disks_healthy: disk_healthy,
         disks_warning: disk_warning,
         disks_critical: disk_critical,
@@ -454,18 +477,45 @@ pub fn lower_ascii(s: str) -> str {
     out.to_str() ?? ""
 }
 
+/// Case folding for ASCII and Latin-1 uppercase UTF-8 (U+00C0..U+00DE except x).
+pub fn fold_case(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c >= 'A' && c <= 'Z' {
+            out.push_byte(c + 32)
+            i += 1
+        } else if c == 0xC3 && i + 1 < s.len() {
+            let c2 = s.byte(i + 1)
+            if (c2 >= 0x80 && c2 <= 0x96) || (c2 >= 0x98 && c2 <= 0x9E) {
+                out.push_byte(0xC3)
+                out.push_byte(c2 + 0x20)
+                i += 2
+            } else {
+                out.push_byte(c)
+                i += 1
+            }
+        } else {
+            out.push_byte(c)
+            i += 1
+        }
+    }
+    out.to_str() ?? ""
+}
+
 pub fn collect_tags(servers: Vec<Server>) -> Vec<TagCount> {
     let out: Vec<TagCount> = []
     for server in servers {
         let seen: Vec<str> = []
         for raw in server.tags {
             let tag = normalize_tag(raw)
-            let key = lower_ascii(tag)
+            let key = fold_case(tag)
             if tag.len() == 0 || contains_text(seen, key) { continue }
             seen.push(key)
             let found: Option<u64> = .None
             for i in 0..out.len() {
-                if lower_ascii(out[i].tag) == lower_ascii(tag) {
+                if fold_case(out[i].tag) == fold_case(tag) {
                     found = .Some(i)
                     break
                 }
@@ -486,9 +536,9 @@ pub fn collect_tags(servers: Vec<Server>) -> Vec<TagCount> {
 
 pub fn suggest_tags(servers: Vec<Server>, query: str, exclude: Vec<str>) -> Vec<TagCount> {
     let out: Vec<TagCount> = []
-    let q = lower_ascii(query.trim())
+    let q = fold_case(query.trim())
     for item in collect_tags(servers) {
-        let key = lower_ascii(item.tag)
+        let key = fold_case(item.tag)
         if contains_text(exclude, key) { continue }
         if q.len() == 0 || key.contains(q) { out.push(item.clone()) }
     }
@@ -504,35 +554,45 @@ pub fn main_tag(s: Server) -> str {
 }
 
 pub fn has_tag(tags: Vec<str>, tag: str) -> bool {
-    let key = lower_ascii(tag)
+    let key = fold_case(tag)
     for existing in tags {
-        if lower_ascii(existing) == key { return true }
+        if fold_case(existing) == key { return true }
     }
     false
 }
 
 pub fn contains_text(items: Vec<str>, needle: str) -> bool {
     for item in items {
-        if lower_ascii(item) == needle || item == needle { return true }
+        if fold_case(item) == fold_case(needle) || item == needle { return true }
     }
     false
 }
 
 pub fn normalize_tag(raw: str) -> str {
-    let parts: Vec<str> = []
-    for piece in raw.trim().split(" ") {
-        let p = piece.trim()
-        if p.len() > 0 { parts.push(p.clone()) }
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let started = false
+    let pending_space = false
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        if c == 32 || (c >= 9 && c <= 13) {
+            if started { pending_space = true }
+        } else if c < 32 || c == 127 {
+            // strip other control characters
+        } else {
+            if pending_space { out.push_byte(32); pending_space = false }
+            out.push_byte(c)
+            started = true
+        }
     }
-    std.text.join(parts, " ")
+    out.to_str() ?? ""
 }
 
 pub fn canonical_tag(servers: Vec<Server>, raw: str) -> str {
     let clean = normalize_tag(raw)
     if clean.len() == 0 { return "" }
-    let key = lower_ascii(clean)
+    let key = fold_case(clean)
     for item in collect_tags(servers) {
-        if lower_ascii(item.tag) == key { return item.tag.clone() }
+        if fold_case(item.tag) == key { return item.tag.clone() }
     }
     clean
 }
@@ -571,7 +631,7 @@ pub fn format_gb(gb: u64) -> str {
 }
 
 pub fn format_uptime(hours: u64) -> str {
-    if hours == 0 { return "—" }
+    if hours == 0 { return "<1h" }
     let days = hours / 24
     let rem = hours % 24
     if days > 0 { "${days}d ${rem}h" } else { "${hours}h" }
@@ -582,7 +642,9 @@ pub fn format_span(minutes: u64) -> str {
     if minutes < 60 { return "${minutes}m" }
     let hours = minutes / 60
     if hours < 24 { return "${hours}h" }
-    "${hours / 24}d"
+    let days = hours / 24
+    let rem = hours % 24
+    if rem > 0 { "${days}d ${rem}h" } else { "${days}d" }
 }
 
 pub fn format_relative(minutes: u64) -> str {
@@ -590,11 +652,17 @@ pub fn format_relative(minutes: u64) -> str {
     if minutes < 60 { return "${minutes}m ago" }
     let hours = minutes / 60
     if hours < 24 { return "${hours}h ago" }
-    "${hours / 24}d ago"
+    let days = hours / 24
+    let rem = hours % 24
+    if rem > 0 { "${days}d ${rem}h ago" } else { "${days}d ago" }
 }
 
 pub fn plural_word(n: u64, singular: str, plural_form: str) -> str {
     if n == 1 { singular.clone() } else { plural_form.clone() }
+}
+
+priv fn tag_invalid_char(tag: str) -> bool {
+    tag.contains(",") || fold_case(tag) == "all" || tag == "*"
 }
 
 pub fn add_tag_to_list(all_servers: Vec<Server>, current_tags: Vec<str>, raw_tag: str) -> TagAddOutcome {
@@ -604,6 +672,9 @@ pub fn add_tag_to_list(all_servers: Vec<Server>, current_tags: Vec<str>, raw_tag
     }
     if char_count(tag) > MAX_TAG_LEN {
         return TagAddOutcome { code: "tag_too_long", tags: current_tags.clone() }
+    }
+    if tag_invalid_char(tag) {
+        return TagAddOutcome { code: "tag_invalid", tags: current_tags.clone() }
     }
     if has_tag(current_tags, tag) {
         return TagAddOutcome { code: "tag_duplicate", tags: current_tags.clone() }
@@ -629,6 +700,9 @@ pub fn set_main_tag_outcome(all_servers: Vec<Server>, current_tags: Vec<str>, ra
     if char_count(tag) > MAX_TAG_LEN {
         return TagAddOutcome { code: "tag_too_long", tags: current_tags.clone() }
     }
+    if tag_invalid_char(tag) {
+        return TagAddOutcome { code: "tag_invalid", tags: current_tags.clone() }
+    }
     let exists = has_tag(current_tags, tag)
     if exists {
         if current_tags.len() > 0 && lower_ascii(current_tags[0]) == lower_ascii(tag) {
@@ -637,7 +711,7 @@ pub fn set_main_tag_outcome(all_servers: Vec<Server>, current_tags: Vec<str>, ra
         let next: Vec<str> = []
         next.push(tag.clone())
         for t in current_tags {
-            if lower_ascii(t) != lower_ascii(tag) { next.push(t.clone()) }
+            if fold_case(t) != fold_case(tag) { next.push(t.clone()) }
         }
         return TagAddOutcome { code: "main_set", tags: next }
     }
@@ -652,9 +726,9 @@ pub fn set_main_tag_outcome(all_servers: Vec<Server>, current_tags: Vec<str>, ra
 
 pub fn remove_tag_from_list(current_tags: Vec<str>, raw_tag: str) -> Vec<str> {
     let out: Vec<str> = []
-    let key = lower_ascii(raw_tag)
+    let key = fold_case(raw_tag)
     for tag in current_tags {
-        if lower_ascii(tag) != key { out.push(tag.clone()) }
+        if fold_case(tag) != key { out.push(tag.clone()) }
     }
     out
 }
@@ -665,15 +739,78 @@ pub fn url_encode(s: str) -> str {
     out
 }
 
-pub fn safe_return(raw: str, fallback: str) -> str {
-    let t = raw.trim()
-    if t.len() == 0 { return fallback.clone() }
-    if t.byte(0) != '/' { return fallback.clone() }
-    if t.len() > 1 && t.byte(1) == '/' { return fallback.clone() }
-    for i in 0..t.len() {
-        let c = t.byte(i)
-        if c == '\r' || c == '\n' || c == '\\' { return fallback.clone() }
+priv fn valid_return_path(s: str) -> bool {
+    if s.len() == 0 || s.byte(0) != '/' { return false }
+    if s.len() > 1 && s.byte(1) == '/' { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c <= 32 || c == 127 || c == '\\' { return false }
     }
-    t.clone()
+    true
 }
 
+pub fn safe_return(raw: str, fallback: str) -> str {
+    let t = raw.trim()
+    if valid_return_path(t) { return t.clone() }
+    if valid_return_path(fallback) { return fallback.clone() }
+    "/overview"
+}
+
+/// Percent-encoded path segment URL for a server ID (spaces, `%`, non-ASCII safe).
+pub fn server_url(id: str) -> str {
+    "/servers/${url_encode(id)}"
+}
+
+/// Percent-decodes URL path captures once (matches router raw param span).
+priv fn hex_val(b: u8) -> u64 {
+    if b >= '0' && b <= '9' { return (b - '0').to_u64() }
+    if b >= 'a' && b <= 'f' { return (b - 'a' + 10).to_u64() }
+    if b >= 'A' && b <= 'F' { return (b - 'A' + 10).to_u64() }
+    99u64
+}
+
+pub fn url_decode(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '%' && i + 2 < s.len() {
+            let h1 = hex_val(s.byte(i + 1))
+            let h2 = hex_val(s.byte(i + 2))
+            if h1 < 16 && h2 < 16 {
+                out.push_byte((h1 * 16 + h2).to_u8())
+                i += 3
+                continue
+            }
+        }
+        out.push_byte(c)
+        i += 1
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Collision-free, space-free HTML id / fragment component for domain IDs.
+pub fn dom_id(s: str) -> str {
+    // Injective, space-free HTML id encoding: safe bytes kept verbatim, others as ~HH hex.
+    let hex = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.with_capacity(s.len() + 4)
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+            out.push_byte(c)
+        } else {
+            out.push_byte('~')
+            out.push_byte(hex.byte((c / 16).to_u64()))
+            out.push_byte(hex.byte((c % 16).to_u64()))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+pub fn service_dom_id(server_id: str, id: str) -> str {
+    "svc-${dom_id(server_id)}-${dom_id(id)}"
+}
+
+pub fn disk_dom_id(server_id: str, id: str) -> str {
+    "dsk-${dom_id(server_id)}-${dom_id(id)}"
+}

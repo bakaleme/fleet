@@ -1,4 +1,4 @@
-namespace fleetview.ui
+namespace fleet.ui
 
 test "all static/icons SVG files render cleanly via svg battery with unclipped bounds" {
     provide { std.sys.Host } {

@@ -1,0 +1,276 @@
+/// ISOLATED design-exploration harness for `Group health` (`/prototype` skill).
+/// Served only at `/prototypes/group-health` when env `FLEET_DEV_DATA_SWITCH=1`.
+/// Renders real Overview (with promoted Inline breakdown) and swaps only the
+/// `Group health` section. Deleted when the user picks a winner and it is promoted.
+namespace fleet.ui
+
+priv fn ghv_pct(c: u64, t: u64) -> u64 {
+    if t == 0 || c == 0 { return 0u64 }
+    let p = (c * 100u64 + t / 2) / t
+    if p > 100u64 { 100u64 } else { p }
+}
+
+priv fn ghv_bw(p: u64) -> str {
+    let v = if p > 100u64 { 100u64 } else { p }
+    "bw-p${v}"
+}
+
+priv fn ghv_href(name: str, theme: str) -> str {
+    let pairs: Vec<(str, str)> = [("sgroup", name.clone())]
+    if theme.len() > 0 { pairs.push(("theme", theme.clone())) }
+    build_href("/servers", pairs)
+}
+
+priv fn ghv_card_head(mut b: http.HtmlBuf, sub: str, theme: str) {
+    b.open("div", [("class", "panel-head")])
+    b.open("div", [("class", "panel-title-group")])
+    b.elem("h2", [("class", "panel-title")], "Group health")
+    b.elem("span", [("class", "panel-sub-inline")], sub)
+    b.close("div")
+    b.open("a", [("class", "link-btn"), ("href", ghv_groups_link(theme))])
+    b.text("All groups →")
+    b.close("a")
+    b.close("div")
+}
+
+priv fn ghv_groups_link(theme: str) -> str {
+    if theme.len() > 0 { return "/groups?theme=${theme}" }
+    "/groups"
+}
+
+priv fn ghv_foot(mut b: http.HtmlBuf, shown: u64, total_groups: u64, with_issues: u64) {
+    b.open("div", [("class", "gh-foot")])
+    let txt = if shown < total_groups { "Showing top ${shown} of ${total_groups} groups · ${with_issues} with issues" } else { "All ${total_groups} groups · ${with_issues} with issues" }
+    b.elem("span", [], txt)
+    b.close("div")
+}
+
+priv fn ghv_status(mut b: http.HtmlBuf, online: u64, warn: u64, offline: u64) {
+    // Shape + visible text label in Fleet tones (never color alone).
+    if offline > 0 && warn > 0 {
+        b.open("span", [("class", "ghv-both")])
+        b.open("span", [("class", "ghv-stat crit")])
+        shape_icon(mut b, "triangle", "ghv-ic")
+        b.elem("span", [], "${offline} offline")
+        b.close("span")
+        b.open("span", [("class", "ghv-stat warn")])
+        shape_icon(mut b, "square", "ghv-ic")
+        b.elem("span", [], "${warn} degraded")
+        b.close("span")
+        b.close("span")
+    } else if offline > 0 {
+        b.open("span", [("class", "ghv-stat crit")])
+        shape_icon(mut b, "triangle", "ghv-ic")
+        b.elem("span", [], "${offline} offline")
+        b.close("span")
+    } else if warn > 0 {
+        b.open("span", [("class", "ghv-stat warn")])
+        shape_icon(mut b, "square", "ghv-ic")
+        b.elem("span", [], "${warn} degraded")
+        b.close("span")
+    } else {
+        b.open("span", [("class", "ghv-stat ok")])
+        shape_icon(mut b, "circle", "ghv-ic")
+        b.elem("span", [], "All online")
+        b.close("span")
+    }
+}
+
+// Slices of offline/warn/on_online per group: (name, online, warn, offline, total)
+priv fn ghv_rows(fl: fleet.domain.Fleet) -> Vec<(str, u64, u64, u64, u64)> {
+    let groups = fleet.domain.group_health_list(fl)
+    let out: Vec<(str, u64, u64, u64, u64)> = []
+    let n = if groups.len() < 8 { groups.len() } else { 8u64 }
+    for i in 0..n {
+        let g = groups[i]
+        out.push((g.name.clone(), g.online, g.warn, g.offline, g.total))
+    }
+    out
+}
+
+priv fn ghv_issue_count(fl: fleet.domain.Fleet) -> (u64, u64) {
+    let groups = fleet.domain.group_health_list(fl)
+    let with_issues: u64 = 0
+    for g in groups {
+        if g.offline + g.warn > 0 { with_issues += 1 }
+    }
+    (groups.len(), with_issues)
+}
+
+// Variant 1: Problems — non-healthy share bars on quiet track (% right beside bar), zero white OK blocks.
+priv fn ghv_render_problems(rows: Vec<(str, u64, u64, u64, u64)>, theme: str, total_groups: u64, with_issues: u64) -> str {
+    let b = http.HtmlBuf.with_capacity(32768)
+    b.open("section", [("class", "panel ov-group-strip ghv-problems")])
+    ghv_card_head(mut b, "Bar = non-healthy share of group", theme)
+    b.open("div", [("class", "ghv-p-list")])
+    for r in rows {
+        let affected = r.2 + r.3
+        let pct = ghv_pct(affected, r.4)
+        let bar_p = if affected > 0 && pct == 0 { 1u64 } else { pct }
+        let pct_lbl = if affected > 0 && pct == 0 { "<1%" } else { "${pct}%" }
+        let tone = if r.3 > 0 { "crit" } else { "warn" }
+        b.open("a", [("class", "ghv-p-row"), ("href", ghv_href(r.0, theme)), ("title", "${r.0}: ${r.3} offline, ${r.2} degraded, ${r.1} online of ${r.4}")])
+        b.open("div", [("class", "ghv-p-top")])
+        b.elem("span", [("class", "ghv-name")], r.0)
+        ghv_status(mut b, r.1, r.2, r.3)
+        b.close("div")
+        b.open("div", [("class", "ghv-p-bar-row")])
+        b.open("span", [("class", "ghv-p-track")])
+        if bar_p > 0 {
+            b.open("span", [("class", "ghv-fill ${tone} ${ghv_bw(bar_p)}")])
+            b.close("span")
+        }
+        b.close("span")
+        b.elem("strong", [("class", "ghv-pct")], pct_lbl)
+        b.elem("span", [("class", "ghv-frac")], "${r.1}/${r.4} online")
+        b.close("div")
+        b.close("a")
+    }
+    b.close("div")
+    ghv_foot(mut b, rows.len(), total_groups, with_issues)
+    b.close("section")
+    b.finish().into_str()
+}
+
+// Variant 2: Segments — recessed-healthy composition (crimson/grey problem slices on dark recessed healthy track).
+priv fn ghv_render_segments(rows: Vec<(str, u64, u64, u64, u64)>, theme: str, total_groups: u64, with_issues: u64) -> str {
+    let b = http.HtmlBuf.with_capacity(32768)
+    b.open("section", [("class", "panel ov-group-strip ghv-segments")])
+    ghv_card_head(mut b, "Problem slices on group track · dark = healthy", theme)
+    b.open("div", [("class", "ghv-s-grid")])
+    for r in rows {
+        let (pc, pw, _ok) = ghv_part(r.3, r.2, r.4)
+        b.open("a", [("class", "ghv-s-card"), ("href", ghv_href(r.0, theme)), ("title", "${r.0}: ${r.3} offline, ${r.2} degraded, ${r.1} online of ${r.4}")])
+        b.open("div", [("class", "ghv-s-top")])
+        b.elem("span", [("class", "ghv-name")], r.0)
+        b.elem("span", [("class", "ghv-frac")], "${r.1}/${r.4} online")
+        b.close("div")
+        b.open("span", [("class", "ghv-s-bar")])
+        if pc > 0 {
+            b.open("span", [("class", "ghv-segbar crit ${ghv_bw(pc)}")])
+            b.close("span")
+        }
+        if pw > 0 {
+            b.open("span", [("class", "ghv-segbar warn ${ghv_bw(pw)}")])
+            b.close("span")
+        }
+        b.close("span")
+        b.open("div", [("class", "ghv-s-meta")])
+        ghv_status(mut b, r.1, r.2, r.3)
+        b.close("div")
+        b.close("a")
+    }
+    b.close("div")
+    ghv_foot(mut b, rows.len(), total_groups, with_issues)
+    b.close("section")
+    b.finish().into_str()
+}
+
+priv fn ghv_part(off: u64, wn: u64, t: u64) -> (u64, u64, u64) {
+    let c0 = ghv_pct(off, t)
+    let both = ghv_pct(off + wn, t)
+    let c_init = if off > 0 && c0 == 0 { 1u64 } else { c0 }
+    let w0 = both - c0
+    let w_init = if wn > 0 && w0 == 0 { 1u64 } else { w0 }
+    let c = if c_init + w_init > 100u64 && c_init > w_init { 100u64 - w_init } else { c_init }
+    let w = if c + w_init > 100u64 { 100u64 - c } else { w_init }
+    let ok = if c + w <= 100u64 { 100u64 - c - w } else { 0u64 }
+    (c, w, ok)
+}
+
+// Variant 3: Ledger — aligned tabular columns (Group | Online | Degraded | Offline | State) with shape headers, no bars.
+priv fn ghv_render_ledger(rows: Vec<(str, u64, u64, u64, u64)>, theme: str, total_groups: u64, with_issues: u64) -> str {
+    let b = http.HtmlBuf.with_capacity(32768)
+    b.open("section", [("class", "panel ov-group-strip ghv-ledger")])
+    ghv_card_head(mut b, "Counts by group · sorted worst-first", theme)
+    b.open("div", [("class", "ghv-l-wrap")])
+    b.open("div", [("class", "ghv-l-heads"), ("aria-hidden", "true")])
+    b.elem("span", [("class", "ghv-l-hname")], "Group")
+    b.open("span", [("class", "ghv-l-hnum"), ("title", "Online")])
+    shape_icon(mut b, "circle", "ghv-ic")
+    b.close("span")
+    b.open("span", [("class", "ghv-l-hnum"), ("title", "Degraded")])
+    shape_icon(mut b, "square", "ghv-ic")
+    b.close("span")
+    b.open("span", [("class", "ghv-l-hnum"), ("title", "Offline")])
+    shape_icon(mut b, "triangle", "ghv-ic")
+    b.close("span")
+    b.elem("span", [("class", "ghv-l-hstate")], "State")
+    b.close("div")
+    b.open("div", [("class", "ghv-l-rows")])
+    for r in rows {
+        b.open("a", [("class", "ghv-l-row"), ("href", ghv_href(r.0, theme)), ("title", "${r.0}: ${r.1} online, ${r.2} degraded, ${r.3} offline"), ("aria-label", "${r.0}: ${r.1} online, ${r.2} degraded, ${r.3} offline")])
+        b.elem("span", [("class", "ghv-name")], r.0)
+        b.elem("span", [("class", "ghv-num")], "${r.1}")
+        b.elem("span", [("class", "ghv-num warn-n ${if r.2 > 0 { "has" } else { "zero" }}")], "${r.2}")
+        b.elem("span", [("class", "ghv-num crit-n ${if r.3 > 0 { "has" } else { "zero" }}")], "${r.3}")
+        b.open("span", [("class", "ghv-l-state")])
+        if r.3 > 0 {
+            b.open("span", [("class", "ghv-stat crit")])
+            shape_icon(mut b, "triangle", "ghv-ic")
+            b.elem("span", [], "Offline")
+            b.close("span")
+        } else if r.2 > 0 {
+            b.open("span", [("class", "ghv-stat warn")])
+            shape_icon(mut b, "square", "ghv-ic")
+            b.elem("span", [], "Degraded")
+            b.close("span")
+        } else {
+            b.open("span", [("class", "ghv-stat ok")])
+            shape_icon(mut b, "circle", "ghv-ic")
+            b.elem("span", [], "Online")
+            b.close("span")
+        }
+        b.close("span")
+        b.close("a")
+    }
+    b.close("div")
+    b.close("div")
+    ghv_foot(mut b, rows.len(), total_groups, with_issues)
+    b.close("section")
+    b.finish().into_str()
+}
+
+priv fn ghv_cut(hay: str, open_needle: str, close_needle: str, repl: str) -> str {
+    let pos = hay.find(open_needle) ?? 0u64
+    if pos == 0u64 && !hay.starts_with(open_needle) { return hay.clone() }
+    let tail = hay[pos..hay.len()]
+    let rel = tail.find(close_needle) ?? 0u64
+    let end = pos + rel + close_needle.len()
+    "${hay[..pos]}${repl}${hay[end..hay.len()]}"
+}
+
+pub fn prototype_gh_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: fleet.domain.Filter, variant_raw: u64) -> http.SafeHtml {
+    let variant = if variant_raw < 1 || variant_raw > 3 { 1u64 } else { variant_raw }
+    let rows = ghv_rows(fl)
+    let (total_groups, with_issues) = ghv_issue_count(fl)
+    let card = if variant == 1 {
+        ghv_render_problems(rows, f.theme, total_groups, with_issues)
+    } else if variant == 2 {
+        ghv_render_segments(rows, f.theme, total_groups, with_issues)
+    } else {
+        ghv_render_ledger(rows, f.theme, total_groups, with_issues)
+    }
+
+    let base = overview_page(fl, alerts, f, false).into_str()
+    let s1 = ghv_cut(base, "<section class=\"panel ov-group-strip\">", "</section>", card)
+    let s2 = ghv_cut(s1, "<nav class=\"data-switch\"", "</nav>", "")
+    let s3 = ghv_cut(s2, "</head>", "</head>", "<link rel=\"stylesheet\" href=\"/static/proto-picker.css\"></head>")
+
+    let pb = http.HtmlBuf.with_capacity(4096)
+    pb.open("nav", [("class", "proto-picker h${variant}"), ("aria-label", "Prototype variants")])
+    pb.elem("span", [("class", "proto-picker-highlight"), ("aria-hidden", "true")], "")
+    let labels: Vec<str> = ["Problems", "Segments", "Ledger"]
+    for i in 1..4u64 {
+        let attrs: Vec<(str, str)> = if i == variant {
+            [("class", "proto-picker-item"), ("href", "/prototypes/group-health?v=${i}"), ("data-active", ""), ("aria-current", "true")]
+        } else {
+            [("class", "proto-picker-item"), ("href", "/prototypes/group-health?v=${i}")]
+        }
+        pb.elem("a", attrs, labels[i - 1])
+    }
+    pb.close("nav")
+    let picker_html = pb.finish().into_str()
+    let final_html = ghv_cut(s3, "</body>", "</body>", "${picker_html}</body>")
+    http.SafeHtml.raw_trusted(final_html)
+}

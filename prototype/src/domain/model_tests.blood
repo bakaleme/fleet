@@ -1,18 +1,18 @@
-namespace fleetview.domain
+namespace fleet.domain
 
 test "sample fleet counts and integrity" {
-    let fleet = sample_fleet()
-    assert fleet.servers.len() == 10
-    assert fleet.services.len() == 40
-    assert fleet.disks.len() == 24
-    for service in fleet.services {
-        assert find_server(fleet, service.server_id) is .Some(_)
+    let fl = sample_fleet()
+    assert fl.servers.len() == 10
+    assert fl.services.len() == 40
+    assert fl.disks.len() == 24
+    for service in fl.services {
+        assert find_server(fl, service.server_id) is .Some(_)
     }
-    for disk in fleet.disks {
-        assert find_server(fleet, disk.server_id) is .Some(_)
+    for disk in fl.disks {
+        assert find_server(fl, disk.server_id) is .Some(_)
         assert disk.used_gb <= disk.total_gb
     }
-    let dev = fleet.servers[8]
+    let dev = fl.servers[8]
     assert dev.name == "WIN-DEV01"
     assert has_tag(dev.tags, "Lab")
     assert has_tag(dev.tags, "Web")
@@ -46,9 +46,9 @@ test "thresholds and metrics" {
 }
 
 test "alerts are derived for offline servers, stopped services and low disks" {
-    let fleet = sample_fleet()
-    let alerts = build_alerts(fleet)
-    assert alerts.len() == 11
+    let fl = sample_fleet()
+    let alerts = build_alerts(fl)
+    assert alerts.len() == 10
     let critical: u64 = 0
     let warning: u64 = 0
     let info: u64 = 0
@@ -71,16 +71,16 @@ test "alerts are derived for offline servers, stopped services and low disks" {
         else if alert.kind == "service-stopped" { stopped += 1 }
         else if alert.kind == "disk-space" { disk_low += 1 }
     }
-    assert critical == 4
-    assert warning == 6
-    assert info == 1
+    assert critical == 7
+    assert warning == 3
+    assert info == 0
     assert p1 == 6
-    assert p2 == 3
+    assert p2 == 2
     assert p3 == 1
     assert p4 == 1
-    assert offline == 1
+    assert offline == 2
     assert stopped == 4
-    assert disk_low == 6
+    assert disk_low == 4
     assert alerts[0].priority == "P1"
     assert alerts[0].severity == "critical"
     assert alerts[3].priority == "P1"
@@ -88,10 +88,17 @@ test "alerts are derived for offline servers, stopped services and low disks" {
     for i in 1..alerts.len() {
         assert priority_rank(alerts[i - 1].priority) <= priority_rank(alerts[i].priority)
     }
-    let fs_disk = alerts[0]
-    assert fs_disk.id == "disk-low:disk-fs01-d"
-    assert fs_disk.usage_pct == 95
-    assert fs_disk.message.contains("100 GB free of 2 TB")
+    let found_disk = false
+    for a in alerts {
+        if a.kind == "disk-space" && !found_disk {
+            assert a.usage_pct >= DISK_WARNING
+            found_disk = true
+        }
+        if a.kind != "server-offline" {
+            assert server_status_for(fl, a.server_id) != "offline"
+        }
+    }
+    assert found_disk
     let edge = alerts_for_server(alerts, "srv-edge01")
     assert edge.len() == 1
     assert edge[0].kind == "server-offline"
@@ -102,58 +109,58 @@ test "search matches every token and filters servers" {
     assert matches_query("Active Directory Domain Services NTDS WIN-DC01", "active win-dc01")
     assert !matches_query("Active Directory Domain Services NTDS WIN-DC01", "active dns")
     assert matches_query("anything", "   ")
-    let fleet = sample_fleet()
-    assert filter_servers(fleet, "", "all", "all").len() == 10
-    assert filter_servers(fleet, "sql", "all", "all").len() == 1
-    assert filter_servers(fleet, "production", "all", "all").len() == 9
-    assert filter_servers(fleet, "web", "all", "all").len() == 3
-    assert filter_servers(fleet, "", "warning", "all").len() == 4
-    assert filter_servers(fleet, "", "offline", "all").len() == 1
-    assert filter_servers(fleet, "", "all", "P1").len() == 6
-    assert filter_servers(fleet, "", "online", "P1").len() == 2
-    assert filter_servers(fleet, "nothing-matches", "all", "all").len() == 0
-    let first = filter_servers(fleet, "", "all", "all")[0]
+    let fl = sample_fleet()
+    assert filter_servers(fl, "", "all", "all").len() == 10
+    assert filter_servers(fl, "sql", "all", "all").len() == 1
+    assert filter_servers(fl, "production", "all", "all").len() == 9
+    assert filter_servers(fl, "web", "all", "all").len() == 3
+    assert filter_servers(fl, "", "warning", "all").len() == 3
+    assert filter_servers(fl, "", "offline", "all").len() == 2
+    assert filter_servers(fl, "", "all", "P1").len() == 6
+    assert filter_servers(fl, "", "online", "P1").len() == 2
+    assert filter_servers(fl, "nothing-matches", "all", "all").len() == 0
+    let first = filter_servers(fl, "", "all", "all")[0]
     assert first.priority == "P1"
 }
 
 test "search and filters cover services, disks and alerts" {
-    let fleet = sample_fleet()
-    let alerts = build_alerts(fleet)
+    let fl = sample_fleet()
+    let alerts = build_alerts(fl)
 
-    assert filter_services(fleet, "", "all", "all", "all").len() == 40
-    assert filter_services(fleet, "WIN-SQL01 SQL Server Agent", "all", "all", "all").len() == 1
-    assert filter_services(fleet, "", "stopped", "all", "all").len() == 4
-    assert filter_services(fleet, "", "paused", "all", "all").len() == 1
-    assert filter_services(fleet, "", "stopped", "P1", "all").len() == 1
-    assert filter_services(fleet, "", "all", "P1", "all").len() == 10
-    assert filter_services(fleet, "", "all", "all", "srv-dc01").len() == 5
-    let stopped_first = filter_services(fleet, "", "stopped", "all", "all")
+    assert filter_services(fl, "", "all", "all", "all").len() == 40
+    assert filter_services(fl, "WIN-SQL01 SQL Server Agent", "all", "all", "all").len() == 1
+    assert filter_services(fl, "", "stopped", "all", "all").len() == 4
+    assert filter_services(fl, "", "paused", "all", "all").len() == 1
+    assert filter_services(fl, "", "stopped", "P1", "all").len() == 1
+    assert filter_services(fl, "", "all", "P1", "all").len() == 10
+    assert filter_services(fl, "", "all", "all", "srv-dc01").len() == 5
+    let stopped_first = filter_services(fl, "", "stopped", "all", "all")
     assert stopped_first[0].id == "svc-app01-api"
 
-    assert filter_disks(fleet, "", "all", "all", "all").len() == 24
-    assert filter_disks(fleet, "WIN-SQL01 D:", "all", "all", "all").len() == 1
-    assert filter_disks(fleet, "win-sql01 d:", "all", "all", "all")[0].id == "disk-sql01-d"
-    assert filter_disks(fleet, "", "critical", "all", "all").len() == 2
-    assert filter_disks(fleet, "", "warning", "all", "all").len() == 4
-    assert filter_disks(fleet, "", "healthy", "all", "all").len() == 18
-    assert filter_disks(fleet, "", "all", "P1", "all").len() == 5
-    assert filter_disks(fleet, "", "all", "P1", "srv-fs01").len() == 1
-    assert filter_disks(fleet, "", "all", "all", "srv-backup01").len() == 3
+    assert filter_disks(fl, "", "all", "all", "all").len() == 24
+    assert filter_disks(fl, "WIN-SQL01 D:", "all", "all", "all").len() == 1
+    assert filter_disks(fl, "win-sql01 d:", "all", "all", "all")[0].id == "disk-sql01-d"
+    assert filter_disks(fl, "", "critical", "all", "all").len() == 2
+    assert filter_disks(fl, "", "warning", "all", "all").len() == 4
+    assert filter_disks(fl, "", "healthy", "all", "all").len() == 18
+    assert filter_disks(fl, "", "all", "P1", "all").len() == 5
+    assert filter_disks(fl, "", "all", "P1", "srv-fs01").len() == 1
+    assert filter_disks(fl, "", "all", "all", "srv-backup01").len() == 3
 
-    assert filter_alerts(alerts, "", "all", "all", "all").len() == 11
+    assert filter_alerts(alerts, "", "all", "all", "all").len() == 10
     assert filter_alerts(alerts, "", "P1", "all", "all").len() == 6
     assert filter_alerts(alerts, "", "P4", "all", "all").len() == 1
-    assert filter_alerts(alerts, "", "all", "critical", "all").len() == 4
-    assert filter_alerts(alerts, "", "all", "all", "server-offline").len() == 1
+    assert filter_alerts(alerts, "", "all", "critical", "all").len() == 7
+    assert filter_alerts(alerts, "", "all", "all", "server-offline").len() == 2
     assert filter_alerts(alerts, "", "all", "all", "service-stopped").len() == 4
-    assert filter_alerts(alerts, "", "all", "all", "disk-space").len() == 6
+    assert filter_alerts(alerts, "", "all", "all", "disk-space").len() == 4
     assert filter_alerts(alerts, "win-sql01", "all", "all", "all").len() == 3
     assert filter_alerts(alerts, "win-sql01", "P1", "all", "all").len() == 2
 }
 
 test "tag helpers collect, suggest, normalize and detect duplicates" {
-    let fleet = sample_fleet()
-    let tags = collect_tags(fleet.servers)
+    let fl = sample_fleet()
+    let tags = collect_tags(fl.servers)
     assert tags.len() == 10
     assert tags[0].tag == "Production"
     assert tags[0].count == 9
@@ -164,32 +171,32 @@ test "tag helpers collect, suggest, normalize and detect duplicates" {
     assert tags[3].tag == "Web"
     assert tags[3].count == 3
 
-    let co = suggest_tags(fleet.servers, "co", [])
+    let co = suggest_tags(fl.servers, "co", [])
     assert co.len() == 1
     assert co[0].tag == "Core"
-    let web = suggest_tags(fleet.servers, "WEB", [])
+    let web = suggest_tags(fl.servers, "WEB", [])
     assert web.len() == 1
     assert web[0].tag == "Web"
-    let excluded = suggest_tags(fleet.servers, "co", ["Core"])
+    let excluded = suggest_tags(fl.servers, "co", ["Core"])
     assert excluded.len() == 0
 
     assert normalize_tag("  Finance   Ops  ") == "Finance Ops"
     assert normalize_tag("   ") == ""
-    assert canonical_tag(fleet.servers, "cOrE") == "Core"
-    assert canonical_tag(fleet.servers, "Finance") == "Finance"
-    assert has_tag(fleet.servers[8].tags, "web")
-    assert !has_tag(fleet.servers[8].tags, "Finance")
+    assert canonical_tag(fl.servers, "cOrE") == "Core"
+    assert canonical_tag(fl.servers, "Finance") == "Finance"
+    assert has_tag(fl.servers[8].tags, "web")
+    assert !has_tag(fl.servers[8].tags, "Finance")
 }
 
 test "summary statistics match the dataset" {
-    let fleet = sample_fleet()
-    let alerts = build_alerts(fleet)
-    let s = compute_stats(fleet, alerts)
+    let fl = sample_fleet()
+    let alerts = build_alerts(fl)
+    let s = compute_stats(fl, alerts)
     assert s.servers_total == 10
     assert s.servers_online == 5
-    assert s.servers_warning == 4
-    assert s.servers_offline == 1
-    assert s.servers_reachable == 9
+    assert s.servers_warning == 3
+    assert s.servers_offline == 2
+    assert s.servers_reachable == 8
     assert s.healthy_servers == 3
     assert s.affected_servers == 7
     assert s.services_total == 40
@@ -205,16 +212,16 @@ test "summary statistics match the dataset" {
     assert s.disks_used_gb == 12874
     assert s.disks_free_gb == 5446
     assert s.disks_used_pct == 70
-    assert s.alerts_total == 11
-    assert s.alerts_critical == 4
-    assert s.alerts_warning == 6
-    assert s.alerts_info == 1
+    assert s.alerts_total == 10
+    assert s.alerts_critical == 7
+    assert s.alerts_warning == 3
+    assert s.alerts_info == 0
     assert s.p1 == 6
-    assert s.p2 == 3
+    assert s.p2 == 2
     assert s.p3 == 1
     assert s.p4 == 1
-    assert s.avg_cpu == 48
-    assert s.avg_ram == 64
+    assert s.avg_cpu == 51
+    assert s.avg_ram == 66
 }
 
 test "formatting, URLs and return targets" {
@@ -225,7 +232,7 @@ test "formatting, URLs and return targets" {
     assert format_gb(1900) == "1.9 TB"
     assert format_uptime(1284) == "53d 12h"
     assert format_uptime(23) == "23h"
-    assert format_uptime(0) == "—"
+    assert format_uptime(0) == "<1h"
     assert format_span(0) == "less than a minute"
     assert format_span(24) == "24m"
     assert format_span(185) == "3h"
@@ -258,14 +265,14 @@ test "multi-select CSV matching and toggle helpers" {
 }
 
 test "multi-select filters and dropdown select facets" {
-    let fleet = sample_fleet()
-    assert filter_servers(fleet, "", "online,warning", "").len() == 9
-    assert filter_servers(fleet, "", "", "P1,P2").len() == 8
-    assert filter_servers(fleet, "", "online", "P1", "Data").len() == 0
-    assert filter_servers(fleet, "", "all", "all", "Data", "name", "asc", "Core").len() >= 0
+    let fl = sample_fleet()
+    assert filter_servers(fl, "", "online,warning", "").len() == 8
+    assert filter_servers(fl, "", "", "P1,P2").len() == 8
+    assert filter_servers(fl, "", "online", "P1", "Data").len() == 0
+    assert filter_servers(fl, "", "all", "all", "Data", "name", "asc", "Core").len() >= 0
 
     let f = Filter { server: "srv-dc01,srv-sql01" }
-    let opts = service_server_select_facets(fleet, f)
+    let opts = service_server_select_facets(fl, f)
     let checked: u64 = 0
     for o in opts {
         if o.checked { checked += 1 }
@@ -273,26 +280,26 @@ test "multi-select filters and dropdown select facets" {
     assert checked == 2
 
     let fg = Filter { sgroup: "Data" }
-    let d_opts = disk_server_select_facets(fleet, fg)
+    let d_opts = disk_server_select_facets(fl, fg)
     assert d_opts.len() == 1
     assert d_opts[0].label == "WIN-SQL01"
 }
 
 test "usage and priority comparators honor sort direction" {
-    let fleet = sample_fleet()
-    let d_desc = filter_disks(fleet, "", "", "", "", "", "usage", "desc")
-    let d_asc = filter_disks(fleet, "", "", "", "", "", "usage", "asc")
+    let fl = sample_fleet()
+    let d_desc = filter_disks(fl, "", "", "", "", "", "usage", "desc")
+    let d_asc = filter_disks(fl, "", "", "", "", "", "usage", "asc")
     assert disk_usage_pct(d_desc[0].total_gb, d_desc[0].used_gb) >= disk_usage_pct(d_desc[d_desc.len() - 1].total_gb, d_desc[d_desc.len() - 1].used_gb)
     assert disk_usage_pct(d_asc[0].total_gb, d_asc[0].used_gb) <= disk_usage_pct(d_asc[d_asc.len() - 1].total_gb, d_asc[d_asc.len() - 1].used_gb)
 
-    let p_desc = filter_servers(fleet, "", "", "P1,P2,P3", "", "priority", "desc")
+    let p_desc = filter_servers(fl, "", "", "P1,P2,P3", "", "priority", "desc")
     assert p_desc[0].priority == "P3"
     assert p_desc[p_desc.len() - 1].priority == "P1"
 }
 
 test "alert sort tie-breakers and age direction stay consistent" {
-    let fleet = sample_fleet()
-    let alerts = build_alerts(fleet)
+    let fl = sample_fleet()
+    let alerts = build_alerts(fl)
     let pri_sorted = filter_alerts(alerts, "", "", "", "", "priority", "asc")
     for i in 1..pri_sorted.len() {
         let a = pri_sorted[i - 1]
@@ -309,9 +316,9 @@ test "alert sort tie-breakers and age direction stay consistent" {
 }
 
 test "checklist type filter narrows options without dropping selection state" {
-    let fleet = sample_fleet()
+    let fl = sample_fleet()
     let f = Filter { server: "srv-dc01,srv-sql01" }
-    let opts = service_server_select_facets(fleet, f)
+    let opts = service_server_select_facets(fl, f)
     let narrow = filter_facet_options(opts, "sql")
     assert narrow.len() == 1
     assert narrow[0].value == "srv-sql01"
@@ -338,13 +345,13 @@ test "unicode tag length counts characters and safe_return rejects backslashes" 
 test "search_fleet links point to section anchors on server detail" {
     let items = search_fleet(sample_fleet(), "MSSQLSERVER")
     assert items.len() >= 1
-    assert items[0].url.contains("#services")
+    assert items[0].url.contains("#svc-")
 }
 
 test "overview KPI breakdowns reconcile and trend deltas use count or pp units honestly" {
-    let fleet = sample_fleet()
-    let alerts = build_alerts(fleet)
-    let s = compute_stats(fleet, alerts)
+    let fl = sample_fleet()
+    let alerts = build_alerts(fl)
+    let s = compute_stats(fl, alerts)
     assert s.servers_online + s.servers_warning == s.servers_reachable
     assert s.servers_online + s.servers_warning + s.servers_offline == s.servers_total
     assert s.alerts_critical + s.alerts_warning + s.alerts_info == s.alerts_total
@@ -352,17 +359,40 @@ test "overview KPI breakdowns reconcile and trend deltas use count or pp units h
     assert s.disks_critical + s.disks_warning == s.disks_low
     assert s.p1 + s.p2 + s.p3 + s.p4 == s.alerts_total
 
-    // Sample snapshot series always end at the current stat (including mutable P1 count)
-    let pairs: Vec<(str, u64)> = [
-        ("reachable", s.servers_reachable), ("alerts", s.alerts_total),
-        ("services", s.services_running), ("disks_low", s.disks_low),
-        ("storage_pp", s.disks_used_pct), ("p1", s.p1),
-    ]
-    for pair in pairs {
-        let tr = sample_kpi_series(pair.0, pair.1)
-        assert tr.len() == 12
-        assert tr[tr.len() - 1] == pair.1
+    // Seeded fixture history buffers end at the current snapshot stat and stay bounded
+    assert fl.reach_history.len() == 12 && fl.reach_history[11] == s.servers_reachable
+    assert fl.alert_history.len() == 12 && fl.alert_history[11] == s.alerts_total
+    assert fl.service_history.len() == 12 && fl.service_history[11] == s.services_running
+    assert fl.disk_low_history.len() == 12 && fl.disk_low_history[11] == s.disks_low
+    assert fl.storage_history.len() == 12 && fl.storage_history[11] == s.disks_used_pct
+    assert fl.p1_history.len() == 12 && fl.p1_history[11] == s.p1
+    for i in 0..12 {
+        assert fl.reach_history[i] <= s.servers_total
+        assert fl.service_history[i] <= s.services_total
+        assert fl.disk_low_history[i] <= s.disks_total
+        assert fl.storage_history[i] <= 100u64
+        assert fl.p1_history[i] <= fl.alert_history[i]
     }
+
+    // Unchanged snapshot never appends duplicate points; real change slides window by 1
+    let same = record_fleet_sample(fl)
+    assert same.reach_history.len() == 12
+    for i in 0..12 { assert same.reach_history[i] == fl.reach_history[i] }
+    let f2 = fl.clone()
+    f2.servers[0].status = "offline"
+    let s2 = compute_stats(f2, build_alerts(f2))
+    let rec = record_fleet_sample(f2)
+    assert s2.servers_reachable < s.servers_reachable
+    assert rec.reach_history.len() == 12
+    assert rec.reach_history[11] == s2.servers_reachable
+    assert rec.reach_history[10] == s.servers_reachable
+
+    // Missing history never gets fabricated and trend_delta reports has_data=false
+    let empty_h = Fleet { servers: [fl.servers[0].clone()], services: [], disks: [] }
+    let rec_empty = record_fleet_sample(empty_h)
+    assert rec_empty.reach_history.len() == 1 && rec_empty.reach_history[0] == 1
+    let tr_none = trend_delta(rec_empty.reach_history, "up", "servers", false)
+    assert !tr_none.has_data
 
     // Count delta is absolute difference (never relative % of tiny counts)
     let cdown = trend_delta([10, 9], "up", "servers", false)
@@ -374,17 +404,17 @@ test "overview KPI breakdowns reconcile and trend deltas use count or pp units h
     assert pup.dir == "up" && pup.magnitude == 3 && pup.is_pp && pup.tone == "muted"
 
     // Real fleet series average CPU among reachable servers and last point matches figure
-    let cs = fleet_series(fleet, "cpu")
+    let cs = fleet_series(fl, "cpu")
     assert cs.len() == 12
-    assert cs[cs.len() - 1] == compute_stats(fleet, alerts).avg_cpu
+    assert cs[cs.len() - 1] == compute_stats(fl, alerts).avg_cpu
 
     let flat = trend_delta([11, 11], "invert", "alerts", false)
     assert flat.dir == "flat" && flat.magnitude == 0
 }
 
 test "group_health_list sums to fleet size and orders groups by outage then degraded" {
-    let fleet = sample_fleet()
-    let groups = group_health_list(fleet)
+    let fl = sample_fleet()
+    let groups = group_health_list(fl)
     assert groups.len() > 0
     let sum_total: u64 = 0
     for i in 0..groups.len() {
@@ -398,7 +428,7 @@ test "group_health_list sums to fleet size and orders groups by outage then degr
             if prev.offline == g.offline { assert prev.warn >= g.warn }
         }
     }
-    assert sum_total == fleet.servers.len()
+    assert sum_total == fl.servers.len()
 }
 
 test "group_health_list scales cleanly to 620 servers across 31 groups" {
@@ -413,8 +443,8 @@ test "group_health_list scales cleanly to 620 servers across 31 groups" {
         s.status = if i % 17 == 0 { "offline" } else if i % 7 == 0 { "warning" } else { "online" }
         servers.push(s)
     }
-    let fleet = Fleet { servers: servers, services: [], disks: [] }
-    let groups = group_health_list(fleet)
+    let fl = Fleet { servers: servers, services: [], disks: [] }
+    let groups = group_health_list(fl)
     assert groups.len() == 31
     let total: u64 = 0
     for i in 0..groups.len() {
@@ -448,9 +478,9 @@ test "format_gb scales GB -> TB -> PB -> EB cleanly across thresholds" {
 }
 
 test "group_summaries reconcile totals, exclude offline CPUs and conserve alert counts" {
-    let fleet = sample_fleet()
-    let alerts = build_alerts(fleet)
-    let groups = group_summaries(fleet, alerts, "issues", "desc")
+    let fl = sample_fleet()
+    let alerts = build_alerts(fl)
+    let groups = group_summaries(fl, alerts, "issues", "desc")
     assert groups.len() > 0
 
     let sum_total: u64 = 0
@@ -459,18 +489,18 @@ test "group_summaries reconcile totals, exclude offline CPUs and conserve alert 
         let g = groups[i]
         assert g.online + g.warn + g.offline == g.total
         assert g.reachable == g.online + g.warn
-        assert g.cpu_series.len() == 12 && g.ram_series.len() == 12
+        assert g.cpu_series.len() <= 12 && g.ram_series.len() == g.cpu_series.len()
         sum_total += g.total
         sum_alerts += g.alerts
         if i > 0 {
             assert groups[i - 1].offline >= g.offline
         }
     }
-    assert sum_total == fleet.servers.len()
+    assert sum_total == fl.servers.len()
     assert sum_alerts == alerts.len()
 
     // Name sort is alphabetical
-    let by_name = group_summaries(fleet, alerts, "name", "asc")
+    let by_name = group_summaries(fl, alerts, "name", "asc")
     for i in 1..by_name.len() {
         assert by_name[i - 1].name < by_name[i].name
     }
@@ -486,8 +516,8 @@ test "group_summaries never average offline server load and handles all-offline 
     s2.id = "g-off"; s2.tags = ["MixedGroup"]; s2.status = "offline"; s2.cpu = 99; s2.ram = 99
     let s3 = a0.clone()
     s3.id = "g-off2"; s3.tags = ["DeadGroup"]; s3.status = "offline"; s3.cpu = 80
-    let fleet = Fleet { servers: [s1, s2, s3], services: [], disks: [] }
-    let groups = group_summaries(fleet, [], "name", "asc")
+    let fl = Fleet { servers: [s1, s2, s3], services: [], disks: [] }
+    let groups = group_summaries(fl, [], "name", "asc")
     assert groups.len() == 2
     assert groups[0].name == "DeadGroup" && groups[0].reachable == 0
     assert groups[1].name == "MixedGroup"
@@ -496,45 +526,118 @@ test "group_summaries never average offline server load and handles all-offline 
 }
 
 test "main_tag derives server group from first tag with Untagged fallback" {
-    let fleet = sample_fleet()
-    for s in fleet.servers {
+    let fl = sample_fleet()
+    for s in fl.servers {
         assert s.tags.len() >= 1
         assert main_tag(s) == s.tags[0]
     }
     // Main tags group servers into main-tag buckets
-    let groups = collect_server_groups(fleet.servers)
+    let groups = collect_server_groups(fl.servers)
     let sum: u64 = 0
     for gc in groups {
         assert gc.name.len() > 0
         sum += gc.count
     }
-    assert sum == fleet.servers.len()
-    let e_srv = fleet.servers[0].clone()
+    assert sum == fl.servers.len()
+    let e_srv = fl.servers[0].clone()
     let e_tags: Vec<str> = []
     e_srv.tags = e_tags
     assert main_tag(e_srv) == "Untagged"
 }
 
 test "set_main_tag_outcome promotes or creates main tag idempotently with limits" {
-    let fleet = sample_fleet()
+    let fl = sample_fleet()
     let cur: Vec<str> = ["Identity", "Production", "Core"]
 
-    let same = set_main_tag_outcome(fleet.servers, cur, "identity")
+    let same = set_main_tag_outcome(fl.servers, cur, "identity")
     assert same.code == "main_unchanged" && same.tags.len() == 3 && same.tags[0] == "Identity"
 
-    let prom = set_main_tag_outcome(fleet.servers, cur, "core")
+    let prom = set_main_tag_outcome(fl.servers, cur, "core")
     assert prom.code == "main_set"
     assert prom.tags.len() == 3 && prom.tags[0] == "Core" && prom.tags[1] == "Identity" && prom.tags[2] == "Production"
 
-    let added = set_main_tag_outcome(fleet.servers, cur, "Finance")
+    let added = set_main_tag_outcome(fl.servers, cur, "Finance")
     assert added.code == "main_added" && added.tags.len() == 4 && added.tags[0] == "Finance"
 
     let full: Vec<str> = []
     for i in 0..MAX_TAGS { full.push("T${i}") }
-    let over = set_main_tag_outcome(fleet.servers, full, "NewTag")
+    let over = set_main_tag_outcome(fl.servers, full, "NewTag")
     assert over.code == "tag_limit" && over.tags.len() == MAX_TAGS
-    let swap_at_limit = set_main_tag_outcome(fleet.servers, full, "T5")
+    let swap_at_limit = set_main_tag_outcome(fl.servers, full, "T5")
     assert swap_at_limit.code == "main_set" && swap_at_limit.tags[0] == "T5" && swap_at_limit.tags.len() == MAX_TAGS
 
-    assert set_main_tag_outcome(fleet.servers, cur, "   ").code == "tag_empty"
+    assert set_main_tag_outcome(fl.servers, cur, "   ").code == "tag_empty"
+}
+
+priv fn mt_test_srv_a(fl: Fleet) -> Server {
+    let a = fl.servers[0].clone()
+    a.status = "online"
+    a.cpu = 60
+    a.cpu_history = [50, 55, 60]
+    a
+}
+
+priv fn mt_test_srv_b(fl: Fleet) -> Server {
+    let b = fl.servers[1].clone()
+    b.status = "online"
+    b.cpu = 40
+    b.cpu_history = [40, 40, 40, 40]
+    b
+}
+
+test "break-ui domain regressions: severity invariance, unknown disks, tags, URLs, right-aligned series" {
+    let fl = sample_fleet()
+    let f_low = fl.clone()
+    for i in 0..f_low.services.len() {
+        f_low.services[i].priority = "P4"
+    }
+    let low_alerts = build_alerts(f_low)
+    let stopped_n: u64 = 0
+    for a in low_alerts {
+        if a.kind == "service-stopped" {
+            assert a.severity == "critical"
+            stopped_n += 1
+        }
+    }
+    assert stopped_n == 4
+
+    let f_unk = fl.clone()
+    let d1 = f_unk.disks[0].clone()
+    d1.total_gb = 0
+    d1.used_gb = 0
+    let d1_id = d1.id.clone()
+    f_unk.disks[0] = d1
+    assert disk_level_for(f_unk.disks[0]) == "unknown"
+    let su = compute_stats(f_unk, build_alerts(f_unk))
+    let su_base = compute_stats(fl, build_alerts(fl))
+    assert su.disks_healthy < su_base.disks_healthy
+    for a in build_alerts(f_unk) {
+        assert !(a.entity_id == d1_id && a.kind == "disk-space")
+    }
+
+    assert normalize_tag("  foo\tbar\n\nbaz  ") == "foo bar baz"
+    assert add_tag_to_list(fl.servers, [], "QA, Ops").code == "tag_invalid"
+    assert add_tag_to_list(fl.servers, [], "all").code == "tag_invalid"
+    assert set_main_tag_outcome(fl.servers, [], "*").code == "tag_invalid"
+    assert has_tag(["Öl"], "öl")
+
+    let uid = "srv-münchen 100%"
+    assert url_decode(url_encode(uid)) == uid
+    assert server_url(uid).starts_with("/servers/")
+    assert safe_return("/servers/x?notice=saved", "/overview") == "/servers/x?notice=saved"
+    assert safe_return("bad with space\t", "/overview") == "/overview"
+    assert safe_return("http://evil.test", "bad fallback with space") == "/overview"
+    assert dom_id("a b") != dom_id("a-b")
+
+    let f_part = Fleet { servers: [mt_test_srv_a(fl), mt_test_srv_b(fl)], services: [], disks: [] }
+    let ser = fleet_series(f_part, "cpu")
+    assert ser.len() == 4
+    for v in ser { assert v > 0 }
+    assert ser[ser.len() - 1] == 50
+
+    let gf = Filter { sort: "evil", dir: "desc", level: "critical", status: "online", server: "srv-dc01" }
+    let ns = normalize_filter_for_page(gf, "servers")
+    assert ns.sort == "" && ns.dir == "asc" && ns.level == "" && ns.server == ""
+    let na = normalize_filter_for_page(Filter { status: "stopped", sort: "bogus" }, "alerts")
+    assert na.status == "" && na.sort == ""
 }

@@ -1,0 +1,164 @@
+/* Dev-only exploration stylesheet — loaded ONLY on /prototypes/group-health.
+   Deleted on variant promotion. Picker values from PICKER.md (zero-JS <a> items,
+   static measured highlight positions per variant). */
+
+.proto-picker {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(10, 10, 10, 0.82);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08) inset,
+    0 8px 24px rgba(0, 0, 0, 0.24),
+    0 2px 6px rgba(0, 0, 0, 0.12);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 13px;
+  line-height: 1;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+  max-width: calc(100vw - 16px);
+}
+
+.proto-picker-highlight {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+}
+
+.proto-picker-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  box-sizing: border-box;
+  white-space: nowrap;
+  transition: color 150ms ease-out, transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .proto-picker-item:hover { color: rgba(255, 255, 255, 0.85); }
+}
+
+.proto-picker-item:active { transform: scale(0.97); }
+
+.proto-picker-item:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.4);
+  outline-offset: 2px;
+}
+
+.proto-picker-item[data-active] { color: #fff; }
+
+.proto-picker.h1 .proto-picker-highlight { left: 4px; width: 78.9px; }
+.proto-picker.h2 .proto-picker-highlight { left: 84.9px; width: 82.5px; }
+.proto-picker.h3 .proto-picker-highlight { left: 169.5px; width: 64.5px; }
+
+/* ---------- Shared Group-health variant atoms (Fleet tokens, monochrome main) ---------- */
+.ghv-ic { width: 12px; height: 12px; flex: none; display: block; }
+.ghv-stat { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; white-space: nowrap; }
+.ghv-stat.crit { color: var(--sev-crit-ink); }
+.ghv-stat.warn { color: var(--sev-warn-ink); }
+.ghv-stat.ok { color: var(--fg-soft); }
+.ghv-both { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ghv-frac { font-size: 11.5px; color: var(--muted-fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* ---------- Variant 1: Problems (problem-share bars on quiet track) ---------- */
+.ghv-p-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; padding: 6px 14px 6px; }
+.ghv-p-row {
+  display: flex; flex-direction: column; justify-content: center; gap: 8px;
+  padding: 11px 4px; border-bottom: 1px solid var(--border-subtle);
+  color: var(--fg); text-decoration: none; min-width: 0; border-radius: 2px;
+  transition: background-color 140ms ease-out;
+}
+.ghv-p-row:nth-last-child(-n + 2) { border-bottom: 0; }
+.ghv-p-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.ghv-name { font-size: 12.5px; font-weight: 500; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ghv-p-bar-row { display: grid; grid-template-columns: minmax(0, 1fr) 34px max-content; align-items: center; column-gap: 8px; min-width: 0; }
+.ghv-p-track { display: block; height: 9px; background: var(--meter-track); border-radius: 2px; overflow: hidden; }
+.ghv-fill { display: block; height: 100%; }
+.ghv-fill.crit { background: var(--crimson); }
+.ghv-fill.warn { background: var(--sev-warn); }
+.ghv-pct { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: left; color: var(--fg-soft); }
+@media (hover: hover) and (pointer: fine) {
+  .ghv-p-row:hover { background: var(--surface-sunken); }
+}
+.ghv-p-row:focus-visible, .ghv-s-card:focus-visible, .ghv-l-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--ring); }
+
+/* ---------- Variant 2: Segments (recessed healthy track, problem slices only) ---------- */
+.ghv-s-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; padding: 6px 14px; }
+.ghv-s-card {
+  display: flex; flex-direction: column; justify-content: center; gap: 8px;
+  padding: 11px 4px; border-bottom: 1px solid var(--border-subtle);
+  color: var(--fg); text-decoration: none; min-width: 0; border-radius: 2px;
+  transition: background-color 140ms ease-out;
+}
+.ghv-s-card:nth-last-child(-n + 2) { border-bottom: 0; }
+.ghv-s-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ghv-s-bar {
+  display: flex; height: 10px; width: 100%; background: var(--meter-track);
+  border: 1px solid var(--border-subtle); border-radius: 3px; overflow: hidden;
+}
+.ghv-segbar { display: block; height: 100%; flex: none; }
+.ghv-segbar.crit { background: var(--crimson); }
+.ghv-segbar.warn { background: var(--sev-warn); }
+.ghv-segbar + .ghv-segbar { border-left: 1px solid var(--card); }
+.ghv-s-meta { display: flex; align-items: center; min-height: 18px; }
+@media (hover: hover) and (pointer: fine) {
+  .ghv-s-card:hover { background: var(--surface-sunken); }
+}
+
+/* ---------- Variant 3: Ledger (aligned numeric columns, no bars) ---------- */
+.ghv-l-wrap { padding: 4px 14px 8px; display: flex; flex-direction: column; }
+.ghv-l-heads, .ghv-l-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 64px 64px 64px 98px;
+  align-items: center; column-gap: 8px;
+}
+.ghv-l-heads {
+  padding: 6px 4px 8px; border-bottom: 1px solid var(--border);
+  font-size: 10.5px; color: var(--fg-subtle); text-transform: uppercase; letter-spacing: 0.04em;
+}
+.ghv-l-hnum { display: inline-flex; justify-content: flex-end; align-items: center; }
+.ghv-l-hstate { text-align: right; }
+.ghv-l-rows { display: flex; flex-direction: column; }
+.ghv-l-row {
+  min-height: 30px; padding: 4px 4px; border-bottom: 1px solid var(--border-subtle);
+  color: var(--fg-soft); text-decoration: none; font-size: 12px;
+  transition: background-color 140ms ease-out;
+}
+.ghv-l-row:last-child { border-bottom: 0; }
+.ghv-num { text-align: right; font-variant-numeric: tabular-nums; }
+.ghv-num.zero { color: var(--fg-subtle); }
+.ghv-num.warn-n.has { color: var(--fg); font-weight: 500; }
+.ghv-num.crit-n.has { color: var(--sev-crit-ink); font-weight: 600; }
+.ghv-l-state { display: flex; justify-content: flex-end; }
+@media (hover: hover) and (pointer: fine) {
+  .ghv-l-row:hover { background: var(--surface-sunken); }
+}
+
+@media (max-width: 679px) {
+  .ghv-p-list, .ghv-s-grid { grid-template-columns: minmax(0, 1fr); }
+  .ghv-p-row:nth-last-child(-n + 2), .ghv-s-card:nth-last-child(-n + 2) { border-bottom: 1px solid var(--border-subtle); }
+  .ghv-p-row:last-child, .ghv-s-card:last-child { border-bottom: 0; }
+  .ghv-l-heads, .ghv-l-row { grid-template-columns: minmax(0, 1fr) 36px 36px 36px 92px; column-gap: 6px; }
+}

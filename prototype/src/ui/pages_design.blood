@@ -2,7 +2,7 @@
 /// documenting the design system actually used — blood-lang.org identity +
 /// Operator component kit + Emi interaction craft + `ui.tokens` themes.
 /// Pure `HtmlBuf` with CSS-class swatches only (zero inline styles, zero JS).
-namespace fleetview.ui
+namespace fleet.ui
 
 priv struct SwatchSpec {
     token: str
@@ -33,7 +33,7 @@ priv fn shape_spec(mut b: http.HtmlBuf, shape: str, title: str, desc: str, color
     b.close("div")
 }
 
-pub fn design_system_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.domain.Alert>, f: fleetview.domain.Filter, has_custom: bool) -> http.SafeHtml {
+pub fn design_system_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: fleet.domain.Filter, has_custom: bool) -> http.SafeHtml {
     let b = http.HtmlBuf.with_capacity(131072)
     page_head(mut b, "Design system", "Blood identity · blood-lang.org palette, lockup & graph craft · live specimens", "Overview", "/overview")
 
@@ -160,7 +160,7 @@ pub fn design_system_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.d
     pri_stamp(mut b, "P2")
     pri_stamp(mut b, "P3")
     pri_stamp(mut b, "P4")
-    b.elem("span", [("class", "ds-note")], "P1: white on #dc2626 (4.83:1 AA) · P2 ink · P3/P4 quiet")
+    b.elem("span", [("class", "ds-note")], "P1 crimson · P2 charcoal · P3/P4 plain")
     b.close("div")
     b.close("div")
     b.close("div")
@@ -196,19 +196,13 @@ pub fn design_system_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.d
     b.close("a")
     b.close("div")
 
-    // Live MiniBars from real fleet telemetry series
-    let cpu_s = fleetview.domain.fleet_series(fleet, "cpu")
-    let ram_s = fleetview.domain.fleet_series(fleet, "ram")
+    // One canonical MiniBars specimen (same component config — no duplicate CPU/RAM twins).
+    let cpu_s = fleet.domain.fleet_series(fl, "cpu")
     b.open("div", [("class", "ds-mb-row")])
     b.open("div", [("class", "ds-mb-box")])
-    b.elem("span", [("class", "gs-m-label")], "MiniBars · CPU sample")
-    mini_bars(mut b, SparkSpec { values: cpu_s, max_val: 0, tip: "Sample crimson MiniBars from fleet mean CPU series" })
-    b.elem("span", [("class", "ds-note")], "Single crimson ink · opacity ramp 0.3 + 0.7·ratio · 0 baseline")
-    b.close("div")
-    b.open("div", [("class", "ds-mb-box")])
-    b.elem("span", [("class", "gs-m-label")], "MiniBars · RAM sample")
-    mini_bars(mut b, SparkSpec { values: ram_s, max_val: 0, tip: "Sample crimson MiniBars from fleet mean memory series" })
-    b.elem("span", [("class", "ds-note")], "SVG geometry attributes only (no inline style)")
+    b.elem("span", [("class", "gs-m-label")], "MiniBars · fixed 0–100% scale")
+    mini_bars(mut b, SparkSpec { values: cpu_s, max_val: 100, tip: "MiniBars on fixed 0-100% scale from fleet mean CPU series" })
+    b.elem("span", [("class", "ds-note")], "Solid crimson · 0 baseline · non-zero bars min 5% height · <2 samples hidden")
     b.close("div")
     b.close("div")
     b.close("div")
@@ -223,11 +217,11 @@ pub fn design_system_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.d
     b.close("div")
     b.open("div", [("class", "ds-rules")])
     let rules: Vec<(str, str)> = [
-        ("Accent discipline", "Crimson (#dc2626) reserved for brand, critical and active states; no decorative pill badges, fake hotkeys or gradient glow."),
+        ("Accent discipline", "Crimson (#dc1f3a) reserved for brand, critical and active states; no decorative pill badges, fake hotkeys or gradient glow."),
         ("Selection", "Sidebar active item = crimson ink on soft crimson tint with no left tail bar (box-shadow: none)."),
         ("Press feedback", "scale(0.97–0.98) on :active for buttons and compact links; never scale-0 entrances."),
         ("Motion curves", "Movement uses --ease-out cubic-bezier(0.23, 1, 0.32, 1) at 150–160ms; drawer uses --ease-drawer (240ms); color changes are instant."),
-        ("Popovers & menus", "Native [popover] with position-anchor: auto and transform-origin at trigger; native <details>/<summary> for disclosures and filter dropdowns."),
+        ("Popovers & menus", "Native [popover] for facet and priority menus (Escape and light-dismiss); native <details>/<summary> for nav groups, theme menu, filter collapse and server checklist."),
         ("Hover & motion safety", "Hover styles gated behind @media (hover: hover) and (pointer: fine); prefers-reduced-motion disables movement while keeping comprehension."),
         ("Touch ergonomics", "16px input font-size on coarse pointers (prevents iOS auto-zoom), invisible ::after hit-slops on small icon buttons, min 30–34px rows."),
         ("Scrollbars & layout", "Scrollbars hidden visually while native wheel/touch scrolling remains; Overview grids 2-column on landscape >=680px and 1-column on mobile <680px."),
@@ -243,5 +237,5 @@ pub fn design_system_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.d
     b.close("div")
     b.close("section")
 
-    shell("Design system — Fleet", "Design system", "/design", "", "/design", fleet, alerts, f, "design", "", has_custom, b.finish())
+    shell("Design system — Fleet", "Design system", "/design", "", "/design", fl, alerts, f, "design", "", has_custom, b.finish())
 }

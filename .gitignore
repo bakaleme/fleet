@@ -1,8 +1,8 @@
 # Build artifacts and caches
 .blood/
 prototype/.blood/
-fleetview
-prototype/fleetview
+/fleet
+prototype/fleet
 
 # Local runtime state and operator overrides (never commit)
 data/
@@ -21,8 +21,9 @@ Thumbs.db
 *.tmp
 *.out
 
-# GitHub Pages static site in docs/ is intentionally committed
-!docs/
+# Local static site build output (published to gh-pages branch root via build-site.sh --publish)
+/site/
 
-# Markdown documentation files are kept locally, not tracked in the GitHub repo
+# Agent/planning markdown stays local; root README.md is tracked on GitHub
 *.md
+!/README.md

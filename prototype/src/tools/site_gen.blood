@@ -1,4 +1,4 @@
-/// Pure Blood static-site exporter for GitHub Pages (`docs/` at repository root).
+/// Pure Blood static-site exporter for GitHub Pages (writes `site/` locally; published to `gh-pages` branch root).
 ///
 /// Renders the real `FleetviewApp` in-process via `http.TestReq` + `http.call_req`
 /// (zero sockets), crawls internal GET links up to a bounded page cap, rewrites
@@ -330,7 +330,7 @@ priv fn export_assets(out_root: str) needs { std.sys.Fs } fails { std.sys.IoErro
 }
 
 priv fn run_export() -> u8 needs { http.App, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
-    let out_root = std.sys.Env.var("SITE_OUT_DIR") ?? "../docs"
+    let out_root = std.sys.Env.var("SITE_OUT_DIR") ?? "../site"
     let ok = try {
         export_assets(out_root)?
         std.sys.write_text("${out_root}/.nojekyll", "")?

@@ -1,0 +1,507 @@
+/// Server detail (with non-sticky action-first inspector, tags editor and
+/// priority segmented control), Alerts (toned alert boxes + facets) and
+/// global Search (clean prompt on empty query, faceted kind tabs).
+namespace fleetview.ui
+
+fn alert_banner(mut b: http.HtmlBuf, a: fleetview.domain.Alert, on_detail: bool) {
+    let cls = if a.severity == "critical" { "alert-box crit" } else if a.severity == "warning" { "alert-box warn" } else { "alert-box info" }
+    b.open("article", [("class", cls)])
+    let sev_shape = if a.severity == "critical" { "triangle" } else if a.severity == "warning" { "square" } else { "circle" }
+    shape_icon(mut b, sev_shape, "icon")
+    b.open("div", [("class", "alert-main")])
+    b.open("div", [("class", "alert-headline")])
+    pri_stamp_seed(mut b, a.priority, a.id)
+    status_badge(mut b, a.severity_label, a.severity)
+    b.elem("span", [("class", "alert-title")], a.title)
+    b.close("div")
+    b.elem("p", [("class", "alert-desc")], a.message)
+    b.close("div")
+    b.open("div", [("class", "alert-action")])
+    if on_detail {
+        if a.kind == "service-stopped" {
+            b.open("a", [("class", "btn btn-outline btn-sm"), ("href", "#services")])
+            b.text("Services ↓")
+            b.close("a")
+        } else if a.kind == "disk-space" {
+            b.open("a", [("class", "btn btn-outline btn-sm"), ("href", "#disks")])
+            b.text("Disks ↓")
+            b.close("a")
+        }
+    } else {
+        b.open("a", [("class", "btn btn-outline btn-sm"), ("href", "/servers/${a.server_id}")])
+        b.text("Open ${a.server_name} →")
+        b.close("a")
+    }
+    b.close("div")
+    b.close("article")
+}
+
+fn is_tag_error(notice: str) -> bool {
+    notice == "tag_too_long" || notice == "tag_empty" || notice == "tag_limit"
+}
+
+priv fn tag_editor_card(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet, s: fleetview.domain.Server, return_to: str, notice: str) {
+    let show_notice = notice.starts_with("tag_") || notice.starts_with("main_")
+    b.open("section", [("class", "panel"), ("id", "tags")])
+    b.open("div", [("class", "panel-head")])
+    b.open("div", [("class", "panel-title-group")])
+    icon(mut b, "tag", "icon title-ic")
+    b.elem("h2", [("class", "panel-title")], "Tags")
+    b.elem("span", [("class", "panel-sub-inline")], "${s.tags.len()} of ${fleetview.domain.MAX_TAGS} tags")
+    b.close("div")
+    b.close("div")
+
+    if show_notice {
+        let ncls = if notice == "tag_added" || notice == "tag_removed" || notice == "main_set" || notice == "main_added" { "notice-bar ok" } else if notice == "tag_duplicate" || notice == "main_unchanged" { "notice-bar info" } else { "notice-bar warn" }
+        let nrole = if ncls == "notice-bar warn" { "alert" } else { "status" }
+        b.open("div", [("class", "tag-inline-wrap")])
+        b.open("div", [("id", "tag-notice"), ("class", ncls), ("role", nrole.clone())])
+        b.open("span", [("class", "notice-left")])
+        icon(mut b, if nrole == "status" { "check" } else { "info" }, "icon")
+        b.elem("span", [], notice_message(notice))
+        b.close("span")
+        b.close("div")
+        b.close("div")
+    }
+
+    b.open("div", [("class", "tag-cloud")])
+    if s.tags.len() == 0 {
+        b.elem("span", [("class", "muted")], "No tags yet. Add one below.")
+    }
+    let main_t = fleetview.domain.main_tag(s)
+    for tag in s.tags {
+        let is_main = tag == main_t && tag.len() > 0
+        b.open("span", [("class", "tag-chip")])
+        if is_main {
+            b.open("span", [("class", "tag-pin is-pinned"), ("title", "Main tag — pinned as server group")])
+            icon(mut b, "pin", "icon")
+            b.close("span")
+        } else {
+            b.open("form", [("method", "post"), ("action", "/main-tag/set"), ("class", "tag-inline-form")])
+            hidden_input(mut b, "server_id", s.id)
+            hidden_input(mut b, "tag", tag)
+            hidden_input(mut b, "return", return_to)
+            b.open("button", [("type", "submit"), ("class", "tag-pin"), ("title", "Pin ${tag} as main tag"), ("aria-label", "Pin ${tag} as main tag")])
+            icon(mut b, "pin", "icon")
+            b.close("button")
+            b.close("form")
+        }
+        b.open("a", [("class", "tag-label"), ("href", build_href("/servers", [("tag", tag.clone())])), ("title", "Filter servers by ${tag}")])
+        b.text("#")
+        b.text(tag)
+        b.close("a")
+        b.open("form", [("method", "post"), ("action", "/tags/remove")])
+        hidden_input(mut b, "server_id", s.id)
+        hidden_input(mut b, "tag", tag)
+        hidden_input(mut b, "return", return_to)
+        b.open("button", [("type", "submit"), ("class", "tag-x"), ("aria-label", "Remove tag ${tag}"), ("title", "Remove ${tag}")])
+        b.text("×")
+        b.close("button")
+        b.close("form")
+        b.close("span")
+    }
+    b.close("div")
+    b.elem("p", [("class", "tag-rule-hint")], "Pin a tag to make it the main tag (server group) · add and remove tags as normal")
+
+    let at_limit = s.tags.len() >= fleetview.domain.MAX_TAGS
+    b.open("form", [("method", "post"), ("action", "/tags/add"), ("class", "tag-add-form")])
+    hidden_input(mut b, "server_id", s.id)
+    hidden_input(mut b, "return", return_to)
+    let list_id = "tag-suggestions-${s.id}"
+    let input_attrs: Vec<(str, str)> = [
+        ("type", "text"),
+        ("name", "tag"),
+        ("list", list_id.clone()),
+        ("maxlength", "24"),
+        ("placeholder", "Add tag…"),
+        ("aria-label", "New tag name"),
+        ("autocomplete", "off"),
+        ("autocapitalize", "none"),
+        ("autocorrect", "off"),
+    ]
+    if is_tag_error(notice) {
+        input_attrs.push(("aria-invalid", "true"))
+        input_attrs.push(("aria-describedby", "tag-notice"))
+    }
+    if at_limit { input_attrs.push(("disabled", "disabled")) }
+    b.void_elem("input", input_attrs)
+    if at_limit {
+        b.open("button", [("type", "submit"), ("class", "btn"), ("disabled", "disabled")])
+    } else {
+        b.open("button", [("type", "submit"), ("class", "btn")])
+    }
+    icon(mut b, "plus", "icon")
+    b.text("Add")
+    b.close("button")
+    b.open("datalist", [("id", list_id.clone())])
+    for tc in fleetview.domain.suggest_tags(fleet.servers, "", s.tags) {
+        b.open("option", [("value", tc.tag.clone())])
+        b.close("option")
+    }
+    b.close("datalist")
+    b.close("form")
+
+    if at_limit {
+        b.elem("p", [("class", "tag-limit-hint")], "Limit reached. Remove a tag to add another.")
+    } else {
+        let suggestions = fleetview.domain.suggest_tags(fleet.servers, "", s.tags)
+        if suggestions.len() > 0 {
+            b.open("div", [("class", "tag-quick")])
+            b.elem("span", [], "Quick add:")
+            let limit = if suggestions.len() < 5 { suggestions.len() } else { 5 }
+            for i in 0..limit {
+                b.open("form", [("method", "post"), ("action", "/tags/add")])
+                hidden_input(mut b, "server_id", s.id)
+                hidden_input(mut b, "tag", suggestions[i].tag.clone())
+                hidden_input(mut b, "return", return_to)
+                b.open("button", [("type", "submit"), ("class", "tag-qbtn")])
+                b.text("+ ${suggestions[i].tag}")
+                b.close("button")
+                b.close("form")
+            }
+            b.close("div")
+        }
+    }
+
+    b.open("div", [("class", "card-foot")])
+    b.elem("span", [], "Case-insensitive · up to ${fleetview.domain.MAX_TAG_LEN} characters")
+    b.close("div")
+    b.close("section")
+}
+
+fn not_found_panel(heading: str, detail: str, primary_href: str, primary_label: str) -> http.SafeHtml {
+    let b = http.HtmlBuf.with_capacity(16384)
+    b.open("section", [("class", "panel")])
+    b.open("div", [("class", "not-found-body")])
+    b.elem("h1", [("class", "hero-title")], heading)
+    b.elem("p", [("class", "page-sub")], detail)
+    b.open("div", [("class", "page-actions not-found-actions")])
+    b.open("a", [("class", "btn btn-primary"), ("href", primary_href.clone())])
+    b.text(primary_label)
+    b.close("a")
+    b.open("a", [("class", "btn btn-outline"), ("href", "/search")])
+    b.text("Search fleet")
+    b.close("a")
+    b.close("div")
+    b.close("div")
+    b.close("section")
+    b.finish()
+}
+
+pub fn not_found_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.domain.Alert>, f: fleetview.domain.Filter, has_custom: bool) -> http.SafeHtml {
+    let body = not_found_panel("Page not found", "That address is not part of Fleet. Head back to the overview or search for a server.", "/overview", "Back to overview")
+    shell("Page not found — Fleet", "Not found", "/overview", "", "/overview", fleet, alerts, f, "", "", has_custom, body)
+}
+
+fn hkv_item(mut b: http.HtmlBuf, key: str, value: str, icon_name: str = "") {
+    b.open("div", [("class", "hkv")])
+    b.open("dt", [])
+    if icon_name.len() > 0 {
+        icon(mut b, icon_name, "icon title-ic")
+    }
+    b.text(key)
+    b.close("dt")
+    b.elem("dd", [], value)
+    b.close("div")
+}
+
+pub fn server_detail_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.domain.Alert>, server_id: str, f: fleetview.domain.Filter, has_custom: bool) -> http.SafeHtml {
+    let idx_opt = fleetview.domain.find_server(fleet, server_id)
+    if idx_opt is .None {
+        let detail = "No server with ID \"${server_id}\" is in the current fleet sample. Check the ID or search the fleet."
+        let body = not_found_panel("Server not found", detail, "/servers", "Back to servers")
+        return shell("Server not found — Fleet", "Servers", "/servers", server_id, "/servers", fleet, alerts, f, "servers", "", has_custom, body)
+    }
+
+    let b = http.HtmlBuf.with_capacity(98304)
+    let s = fleet.servers[idx_opt ?? 0].clone()
+    let server_alerts = fleetview.domain.alerts_for_server(alerts, s.id)
+    let tf = fleetview.domain.Filter { sort: f.sort.clone(), dir: f.dir.clone() }
+    let services = fleetview.domain.filter_services(fleet, "", "", "", s.id, "", tf.sort, tf.dir)
+    let disks = fleetview.domain.filter_disks(fleet, "", "", "", s.id, "", tf.sort, tf.dir)
+    let ret = return_url("/servers/${s.id}", f)
+    let tag_ret = "${ret}#tags"
+    let offline = s.status == "offline"
+
+    // 1) Hero card with all machine facts in one compact kv grid (no duplicate metadata card).
+    b.open("section", [("class", "panel")])
+    b.open("div", [("class", "hero-card-body")])
+    b.open("div", [("class", "hero-row")])
+    b.elem("h1", [("class", "hero-title")], s.name)
+    status_label(mut b, fleetview.domain.server_status_label(s.status), fleetview.domain.server_status_tone(s.status), true)
+    pri_stamp_seed(mut b, s.priority, s.name)
+    let mtag = fleetview.domain.main_tag(s)
+    b.open("a", [("class", "badge meta"), ("href", build_href("/servers", [("sgroup", mtag.clone())])), ("title", "Main tag (server group) — filter servers by ${mtag}")])
+    b.text("#")
+    b.text(mtag)
+    b.close("a")
+    b.close("div")
+
+    if offline {
+        b.open("div", [("class", "notice-bar")])
+        b.open("span", [("class", "notice-left")])
+        icon(mut b, "alert", "icon")
+        b.elem("span", [], "Offline for ${fleetview.domain.format_span(s.offline_since_minutes)}. Services and disks show last known state, not live values.")
+        b.close("span")
+        b.close("div")
+    }
+
+    b.open("dl", [("class", "hero-kv-grid")])
+    hkv_item(mut b, "Role", s.role)
+    hkv_item(mut b, "IP address", s.ip)
+    hkv_item(mut b, "Location", s.location)
+    hkv_item(mut b, "OS", "${s.os} ${s.os_version}")
+    hkv_item(mut b, "Uptime", fleetview.domain.format_uptime(s.uptime_hours), "clock")
+    hkv_item(mut b, "Agent", s.agent_version)
+    hkv_item(mut b, "Last check", fleetview.domain.format_relative(s.last_check_minutes))
+    hkv_item(mut b, "Server ID", s.id)
+    b.close("dl")
+    b.close("div")
+    b.close("section")
+
+    // 2) Operator action cards side-by-side (equal height via grid stretch, always above fold).
+    b.open("div", [("class", "detail-actions-grid")])
+    b.open("section", [("class", "panel")])
+    b.open("div", [("class", "panel-head")])
+    b.open("div", [("class", "panel-title-group")])
+    b.elem("h2", [("class", "panel-title")], "Priority")
+    b.elem("span", [("class", "panel-sub-inline")], fleetview.domain.priority_label(s.priority))
+    b.close("div")
+    b.close("div")
+    b.open("div", [("class", "inspector-pri")])
+    pri_seg(mut b, "servers", s.id, s.priority, ret)
+    b.close("div")
+    b.elem("p", [("class", "pri-current-desc")], fleetview.domain.priority_description(s.priority))
+    b.elem("p", [("class", "pri-key")], "P1 Critical · P2 Medium · P3 Low · P4 Unknown")
+    b.close("section")
+
+    tag_editor_card(mut b, fleet, s, tag_ret, f.notice)
+    b.close("div")
+
+    // 3) Server alerts in a compact 2-column grid (no nested outer card).
+    if server_alerts.len() > 0 {
+        b.open("section", [("class", "server-alerts")])
+        b.open("div", [("class", "section-head-row")])
+        b.elem("h2", [("class", "panel-title")], "Active alerts")
+        b.elem("span", [("class", "badge crit")], "${server_alerts.len()}")
+        b.close("div")
+        b.open("div", [("class", "alerts-grid")])
+        for a in server_alerts { alert_banner(mut b, a, true) }
+        b.close("div")
+        b.close("section")
+    }
+
+    // 4) Telemetry charts side-by-side full width.
+    b.open("div", [("class", "chart-cols")])
+    chart_card(mut b, "CPU utilization", s.cpu, "%", if offline { "Unavailable · offline" } else { "Threshold ${fleetview.domain.RESOURCE_CRITICAL}% · last hour" }, "CPU %", "cpu", s.cpu_history, "cpu", offline, "detail-cpu")
+    chart_card(mut b, "Memory usage", s.ram, "%", if offline { "Unavailable · offline" } else { "Threshold ${fleetview.domain.RESOURCE_CRITICAL}% · last hour" }, "RAM %", "ram", s.ram_history, "ram", offline, "detail-ram")
+    b.close("div")
+
+    // 5) Full-width services and disks tables.
+    b.open("section", [("class", "panel detail-section"), ("id", "services")])
+    b.open("div", [("class", "panel-head")])
+    b.open("div", [("class", "panel-title-group")])
+    b.elem("h2", [("class", "panel-title")], "Services")
+    b.elem("span", [("class", "panel-sub-inline")], if offline { "Last known · ${services.len()}" } else { "${services.len()} on ${s.name}" })
+    b.close("div")
+    b.open("a", [("class", "btn btn-outline btn-sm"), ("href", build_href("/services", [("server", s.id.clone())]))])
+    b.text("Filter in Services →")
+    b.close("a")
+    b.close("div")
+    services_table(mut b, fleet, services, tf, ret, false, offline)
+    b.close("section")
+
+    b.open("section", [("class", "panel detail-section"), ("id", "disks")])
+    b.open("div", [("class", "panel-head")])
+    b.open("div", [("class", "panel-title-group")])
+    b.elem("h2", [("class", "panel-title")], "Disks")
+    b.elem("span", [("class", "panel-sub-inline")], if offline { "Last known values · warn ≥85% crit ≥92%" } else { "${disks.len()} volumes · warn ≥85% crit ≥92%" })
+    b.close("div")
+    b.open("a", [("class", "btn btn-outline btn-sm"), ("href", build_href("/disks", [("server", s.id.clone())]))])
+    b.text("Filter in Disks →")
+    b.close("a")
+    b.close("div")
+    disks_table(mut b, fleet, disks, tf, ret, false, offline)
+    b.close("section")
+
+    shell("${s.name} — Fleet", "Servers", "/servers", s.name, "/servers/${s.id}", fleet, alerts, f, "servers", s.id, has_custom, b.finish())
+}
+
+fn alert_sort_subtitle(f: fleetview.domain.Filter) -> str {
+    if f.sort == "severity" { "sorted by severity (explicit priority on each banner)" }
+    else if f.sort == "age" { if f.dir == "desc" { "sorted longest active first" } else { "sorted shortest active first" } }
+    else if f.sort == "server" { "sorted by server name" }
+    else { "ranked P1 priority first · severity and priority stay separate" }
+}
+
+pub fn alerts_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.domain.Alert>, f: fleetview.domain.Filter, has_custom: bool) -> http.SafeHtml {
+    let b = http.HtmlBuf.with_capacity(65536)
+    let rows = fleetview.domain.query_alerts(fleet, alerts, f)
+    page_head(mut b, "Alerts", "${alerts.len()} derived alerts · ${alert_sort_subtitle(f)}", "View servers", "/servers")
+
+    b.open("div", [("class", "browse-layout")])
+    filter_form_open(mut b, "/alerts", f)
+    checkbox_group(mut b, "status", "Severity", fleetview.domain.alert_severity_facets(fleet, alerts, f))
+    checkbox_group(mut b, "priority", "Priority", fleetview.domain.alert_priority_facets(fleet, alerts, f))
+    checkbox_group(mut b, "kind", "Alert kind", fleetview.domain.alert_kind_facets(fleet, alerts, f))
+    filter_form_close(mut b)
+
+    b.open("div", [("class", "col-stack")])
+    b.open("section", [("class", "panel")])
+    browse_toolbar(mut b, "/alerts", f, fleet, rows.len(), alerts.len(), "alerts", "status,priority,kind")
+    b.open("div", [("class", "sort-links-row")])
+    b.elem("span", [("class", "sort-label muted")], "Sort")
+    let sorts: Vec<(str, str, str)> = [("priority", "Priority", "asc"), ("severity", "Severity", "asc"), ("age", "Longest active", "desc"), ("server", "Server", "asc")]
+    for item in sorts {
+        let is_on = f.sort == item.0 || (f.sort == "" && item.0 == "priority")
+        let lbl = if item.0 == "age" && is_on && f.dir == "asc" { "Shortest active" } else { item.1 }
+        b.open("a", [("class", if is_on { "sort-link-btn is-on" } else { "sort-link-btn" }), ("href", sort_url("/alerts", f, item.0, item.2))])
+        b.text(lbl)
+        if is_on { b.text(if f.dir == "desc" { " ↓" } else { " ↑" }) }
+        b.close("a")
+    }
+    shape_legend(mut b)
+    b.close("div")
+    b.close("section")
+
+    if rows.len() == 0 {
+        b.open("section", [("class", "panel")])
+        empty_state(mut b, "No alerts match these filters", "Clear filters to see all derived alerts across the fleet.", "/alerts")
+        b.close("section")
+    } else {
+        b.open("div", [("class", "alert-results-stack")])
+        let prev_band = ""
+        for a in rows {
+            if f.sort == "" || f.sort == "priority" {
+                if a.priority != prev_band {
+                    b.open("div", [("class", "alert-group-head")])
+                    b.elem("span", [("class", "group-label")], "Priority ${a.priority}")
+                    b.elem("span", [("class", "badge muted")], "${count_band_alerts(rows, a.priority)}")
+                    b.close("div")
+                    prev_band = a.priority.clone()
+                }
+            }
+            alert_banner(mut b, a, false)
+        }
+        b.close("div")
+    }
+    b.close("div")
+    b.close("div")
+
+    shell("Alerts — Fleet", "Alerts", "/alerts", "", "/alerts", fleet, alerts, f, "alerts", "", has_custom, b.finish())
+}
+
+fn count_band_alerts(rows: Vec<fleetview.domain.Alert>, pri: str) -> u64 {
+    let n: u64 = 0
+    for r in rows {
+        if r.priority == pri { n += 1 }
+    }
+    n
+}
+
+pub fn search_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.domain.Alert>, f: fleetview.domain.Filter, has_custom: bool) -> http.SafeHtml {
+    let b = http.HtmlBuf.with_capacity(65536)
+    let has_q = f.q.trim().len() > 0
+    let results = if has_q { fleetview.domain.search_fleet(fleet, f.q) } else { [] }
+    let filtered: Vec<fleetview.domain.SearchItem> = []
+    let n_srv: u64 = 0
+    let n_svc: u64 = 0
+    let n_dsk: u64 = 0
+    for item in results {
+        if item.kind == "server" { n_srv += 1 } else if item.kind == "service" { n_svc += 1 } else { n_dsk += 1 }
+        if f.kind == "" || f.kind == "all" || item.kind == f.kind { filtered.push(item.clone()) }
+    }
+
+    page_head(mut b, "Search", "Find Windows servers, services and logical disks across the fleet", "", "")
+
+    b.open("section", [("class", "panel")])
+    b.open("div", [("class", "hero-card-body")])
+    b.open("form", [("method", "get"), ("action", "/search"), ("class", "search-page-form"), ("role", "search")])
+    icon(mut b, "search", "icon")
+    b.void_elem("input", [("type", "search"), ("name", "q"), ("value", f.q.clone()), ("placeholder", "Search by name, role, tag, IP, drive letter…"), ("aria-label", "Search query"), ("autocomplete", "off")])
+    b.open("button", [("type", "submit"), ("class", "btn btn-primary")])
+    b.text("Search")
+    b.close("button")
+    b.close("form")
+
+    if has_q || f.kind != "" {
+        b.open("div", [("class", "seg search-seg")])
+        let kinds: Vec<(str, str, u64)> = [("all", "All", results.len()), ("server", "Servers", n_srv), ("service", "Services", n_svc), ("disk", "Disks", n_dsk)]
+        for k in kinds {
+            let on = f.kind == k.0 || (f.kind == "" && k.0 == "all")
+            let kind_val: str = if k.0 == "all" { "" } else { k.0.clone() }
+            let q_val = f.q.clone()
+            b.open("a", [("class", if on { "is-on" } else { "" }), ("href", build_href("/search", [("q", q_val), ("kind", kind_val)])), ("aria-pressed", if on { "true" } else { "false" })])
+            b.text(k.1)
+            if has_q { b.elem("span", [("class", "seg-count")], "${k.2}") }
+            b.close("a")
+        }
+        b.close("div")
+    }
+    b.close("div")
+
+    if !has_q {
+        b.open("div", [("class", "card-head results-bar")])
+        b.elem("span", [("class", "muted")], "Start typing or pick an example below")
+        b.close("div")
+        b.open("div", [("class", "search-prompt")])
+        b.elem("h2", [("class", "panel-title")], "Search the fleet")
+        b.elem("p", [("class", "page-sub")], "Match by server name, role, group, service, tag, IP or drive letter.")
+        b.open("div", [("class", "search-examples")])
+        b.elem("span", [("class", "muted")], "Examples:")
+        for ex in ["SQL", "Production", "offline", "C:", "10.20"] {
+            b.open("a", [("class", "btn btn-outline btn-xs"), ("href", build_href("/search", [("q", ex.clone())]))])
+            b.text(ex)
+            b.close("a")
+        }
+        b.close("div")
+        b.open("div", [("class", "search-prompt-tags")])
+        b.elem("span", [("class", "muted")], "By tag:")
+        let tags = fleetview.domain.collect_tags(fleet.servers)
+        let tag_limit = if tags.len() < 6 { tags.len() } else { 6 }
+        for i in 0..tag_limit {
+            tag_pill(mut b, tags[i].tag, build_href("/search", [("q", tags[i].tag.clone())]))
+        }
+        b.close("div")
+        b.close("div")
+    } else {
+        b.open("div", [("class", "card-head results-bar")])
+        let res_noun = fleetview.domain.plural_word(filtered.len(), "result", "results")
+        b.elem("span", [("class", "muted")], "${filtered.len()} ${res_noun} for \"${f.q}\"")
+        b.close("div")
+
+        b.open("div", [("class", "search-results")])
+        if filtered.len() == 0 && results.len() > 0 {
+            b.open("div", [("class", "empty-box")])
+            b.elem("strong", [], "No matches in this kind for \"${f.q}\"")
+            b.elem("span", [], "${results.len()} matches exist in other kinds.")
+            b.open("a", [("class", "btn btn-outline btn-sm"), ("href", build_href("/search", [("q", f.q.clone())]))])
+            b.text("Show all kinds (${results.len()})")
+            b.close("a")
+            b.close("div")
+        } else if filtered.len() == 0 {
+            empty_state(mut b, "Nothing matched \"${f.q}\"", "Try a server name like WIN-SQL01, a service like SQL Agent, or a tag like Core.", "/search", "Clear search")
+        } else {
+            for item in filtered {
+                b.open("a", [("class", "search-result-row"), ("href", item.url.clone())])
+                b.open("span", [("class", "sr-icon")])
+                let ic = if item.kind == "server" { "server" } else if item.kind == "service" { "layers" } else { "disk" }
+                icon(mut b, ic, "icon")
+                b.close("span")
+                b.open("span", [("class", "sr-body")])
+                b.elem("strong", [], item.title)
+                b.elem("small", [], item.sub)
+                b.close("span")
+                let kind_lbl = if item.kind == "server" { "Server" } else if item.kind == "service" { "Service" } else { "Disk" }
+                b.elem("span", [("class", "badge muted")], kind_lbl)
+                pri_stamp(mut b, item.priority)
+                b.elem("span", [("class", "k-arrow"), ("aria-hidden", "true")], "→")
+                b.close("a")
+            }
+        }
+        b.close("div")
+    }
+    b.close("section")
+
+    shell("Search — Fleet", "Search", "/search", "", "/search", fleet, alerts, f, "search", "", has_custom, b.finish())
+}

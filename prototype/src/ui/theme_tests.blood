@@ -1,0 +1,89 @@
+namespace fleetview.ui
+
+test "ui.tokens ThemeSpec palettes pass WCAG AA via ui.tokens.meets_aa" {
+    let tones: Vec<ui.tokens.Tone> = [
+        ui.tokens.Tone.Sunken, ui.tokens.Tone.Base, ui.tokens.Tone.Raised, ui.tokens.Tone.Overlay, ui.tokens.Tone.Selected,
+    ]
+    for id in theme_choices() {
+        let spec = theme_spec(id)
+        let inks: Vec<u32> = [
+            spec.ink_rgb(ui.tokens.Ink.Text),
+            spec.ink_rgb(ui.tokens.Ink.Quiet),
+            spec.ink_rgb(ui.tokens.Ink.Faint),
+            spec.ink_rgb(ui.tokens.Ink.Accent),
+            spec.ink_rgb(ui.tokens.Ink.Link),
+            spec.ink_rgb(ui.tokens.Ink.Ok),
+            spec.ink_rgb(ui.tokens.Ink.Warn),
+            spec.ink_rgb(ui.tokens.Ink.Danger),
+        ]
+        for fg in inks {
+            for tone in tones {
+                let bg = spec.tone_rgb(tone)
+                assert ui.tokens.meets_aa(fg, bg)
+            }
+        }
+        // White on Blood crimson P1 stamp fill meets AA across all themes
+        assert ui.tokens.meets_aa(0xffffff, 0xdc2626)
+        assert ui.tokens.contrast_ratio(0xffffff, 0xdc2626) >= 4.5
+    }
+}
+
+test "generated theme CSS on disk matches ui.tokens generator byte-for-byte" {
+    provide { std.sys.Host } {
+        for id in theme_choices() {
+            let on_disk = std.sys.Fs.read_text("static/themes/${id}.css")?
+            let expected = theme_css(id)
+            assert on_disk == expected
+            assert expected.contains("color-scheme:")
+            assert !expected.contains("<script")
+        // Single-source-of-truth: no duplicate custom-property declarations overriding ThemeSpec
+        assert count_occ(expected, "  --bg:") == 1 && count_occ(expected, "  --card:") == 1
+        assert count_occ(expected, "  --fg:") == 1 && count_occ(expected, "  --crimson:") == 1
+        let spec = theme_spec(id)
+        // Focus and quiet text meet official ui.tokens ContrastCheck floors via ThemeDraft.bake
+        let draft = ui.tokens.ThemeDraft.from_spec(ui.tokens.ThemeKey.from_spec(spec), spec)
+        let checks: [ui.tokens.ContrastCheck; 2] = [
+            ui.tokens.ContrastCheck.aa_large(ui.tokens.TOK_FOCUS, ui.tokens.TOK_SURFACE_BASE, ui.tokens.Surface.Canvas),
+            ui.tokens.ContrastCheck.aa(ui.tokens.TOK_INK_QUIET, ui.tokens.TOK_SURFACE_BASE, ui.tokens.Surface.Canvas),
+        ]
+        assert (try draft.bake([], checks)) is .Ok(_)
+        }
+    }
+}
+
+test "theme query normalization is allowlist-only and XSS-safe" {
+    assert normalize_theme("crimson-light") == "crimson-light"
+    assert normalize_theme("high-contrast") == "high-contrast"
+    assert normalize_theme("crimson-dark") == ""
+    assert normalize_theme("\"><script>alert(1)</script>") == ""
+    assert normalize_theme("../secrets") == ""
+    assert theme_css_href("") == "/static/themes/crimson-dark.css"
+    assert theme_css_href("crimson-light") == "/static/themes/crimson-light.css"
+    assert theme_scheme("crimson-light") == "light"
+    assert theme_scheme("") == "dark"
+    assert theme_meta_color("crimson-light").starts_with("#")
+}
+
+priv fn count_occ(text: str, needle: str) -> u64 {
+    let n: u64 = 0
+    if needle.len() == 0 { return 0 }
+    let pos: u64 = 0
+    while pos < text.len() {
+        let tail = text[pos..text.len()]
+        let off = tail.find(needle) ?? tail.len()
+        if off == tail.len() { break }
+        n += 1
+        pos = pos + off + needle.len()
+    }
+    n
+}
+
+test "default crimson-dark ThemeSpec and CSS share exact Blood Ground tokens with zero yellow leftovers" {
+    let spec = theme_spec("crimson-dark")
+    assert spec.tone_rgb(ui.tokens.Tone.Base) == 0x0a0a0a
+    assert spec.ink_rgb(ui.tokens.Ink.Warn) == 0xe6e6e6
+    let css = theme_css("crimson-dark")
+    assert css.contains("--bg: #0a0a0a;") && css.contains("--link-ink: #ff4258;")
+    assert !css.contains("#f2bb3b") && !css.contains("#ebb432")
+    assert theme_meta_color("crimson-dark") == "#0a0a0a"
+}

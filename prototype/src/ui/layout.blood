@@ -1,0 +1,361 @@
+/// Page shell, URL/query helpers and active-filter chips.
+///
+/// Pure functions over `fleetview.domain` values and `http.HtmlBuf`. The sidebar
+/// itself is an independent component in `sidebar.blood` (`render_sidebar`).
+namespace fleetview.ui
+
+fn join_repeated(pairs: Vec<(str, str)>, key: str) -> str {
+    let vals: Vec<str> = []
+    for pair in pairs {
+        if pair.0 == key {
+            for sub in pair.1.split(",") {
+                let t = sub.trim()
+                if t.len() > 0 { vals.push(t.clone()) }
+            }
+        }
+    }
+    std.text.join(vals, ",")
+}
+
+fn qget(pairs: Vec<(str, str)>, k: str) -> str {
+    http.Form.get_cloned(pairs, k) ?? ""
+}
+
+pub fn parse_filter(query: str) -> fleetview.domain.Filter {
+    let pairs = http.Form.parse(query)
+    let dir_raw = qget(pairs, "dir")
+    let group_raw = qget(pairs, "group")
+    fleetview.domain.Filter {
+        q: qget(pairs, "q"),
+        status: join_repeated(pairs, "status"),
+        priority: join_repeated(pairs, "priority"),
+        level: join_repeated(pairs, "level"),
+        kind: join_repeated(pairs, "kind"),
+        sgroup: join_repeated(pairs, "sgroup"),
+        server: join_repeated(pairs, "server"),
+        tag: qget(pairs, "tag"),
+        group: if group_raw == "priority" || group_raw == "tag" { group_raw } else { "group" },
+        sort: qget(pairs, "sort"),
+        dir: if dir_raw == "desc" { "desc" } else { "asc" },
+        notice: qget(pairs, "notice"),
+        fq: qget(pairs, "fq"),
+        open_dd: qget(pairs, "open_dd"),
+        theme: normalize_theme(qget(pairs, "theme")),
+    }
+}
+
+pub fn build_href(path: str, pairs: Vec<(str, str)>) -> str {
+    let encoded: Vec<str> = []
+    for pair in pairs {
+        if pair.1.len() == 0 { continue }
+        encoded.push("${fleetview.domain.url_encode(pair.0)}=${fleetview.domain.url_encode(pair.1)}")
+    }
+    if encoded.len() == 0 { return path.clone() }
+    let sep = if path.contains("?") { "&" } else { "?" }
+    "${path}${sep}${std.text.join(encoded, "&")}"
+}
+
+pub fn filter_url(path: str, f: fleetview.domain.Filter) -> str {
+    build_href(path, fleetview.domain.filter_pairs(f, "notice"))
+}
+
+pub fn return_url(path: str, f: fleetview.domain.Filter) -> str {
+    fleetview.domain.safe_return(filter_url(path, f), path)
+}
+
+pub fn sort_url(path: str, f: fleetview.domain.Filter, key: str, natural_dir: str) -> str {
+    // Strip any query/fragment on path: `f` already carries all active filters.
+    let qpos = path.find("?") ?? path.len()
+    let hpos = path.find("#") ?? path.len()
+    let cut = if qpos < hpos { qpos } else { hpos }
+    let base = path[..cut].clone()
+    let next = f.clone()
+    if f.sort == key || (f.sort.len() == 0 && key == "priority") {
+        next.dir = if f.dir == "desc" { "asc" } else { "desc" }
+        next.sort = key.clone()
+    } else {
+        next.sort = key.clone()
+        next.dir = natural_dir.clone()
+    }
+    filter_url(base, next)
+}
+
+/// Hidden inputs that preserve non-filtered query fields inside a GET form.
+pub fn keep_inputs(mut b: http.HtmlBuf, f: fleetview.domain.Filter, omit: str) {
+    let pairs = fleetview.domain.filter_pairs(f, omit)
+    for pair in pairs {
+        hidden_input(mut b, pair.0, pair.1)
+    }
+}
+
+pub fn notice_message(code: str) -> str {
+    if code == "saved" { "Priority saved. Alerts and sort order updated." }
+    else if code == "reset" { "Sample data restored to its initial state." }
+    else if code == "tag_added" { "Tag added to server." }
+    else if code == "tag_removed" { "Tag removed from server." }
+    else if code == "tag_duplicate" { "That tag is already on this server." }
+    else if code == "tag_empty" { "Enter a non-empty tag name." }
+    else if code == "tag_limit" { "A server can carry up to 12 tags." }
+    else if code == "tag_too_long" { "Tag is too long (maximum 24 characters)." }
+    else if code == "main_set" { "Main tag updated. Server group updated." }
+    else if code == "main_added" { "Main tag added and set as server group." }
+    else if code == "main_unchanged" { "That tag is already the main tag." }
+    else if code == "not_found" { "The requested item was not found." }
+    else { "" }
+}
+
+fn notice_kind(code: str) -> str {
+    if code == "saved" || code == "reset" || code == "tag_added" || code == "tag_removed" || code == "main_set" || code == "main_added" { "ok" }
+    else if code == "tag_duplicate" || code == "main_unchanged" { "info" }
+    else if code == "tag_empty" || code == "tag_limit" || code == "tag_too_long" { "warn" }
+    else { "crit" }
+}
+
+fn chip_label(path: str, facet: str, val: str, fleet: fleetview.domain.Fleet) -> str {
+    if facet == "server" {
+        let n = fleetview.domain.server_name_for(fleet, val)
+        if n.len() > 0 { return n } else { return val.clone() }
+    }
+    if path == "/alerts" && facet == "status" {
+        if val == "critical" { return "Critical" }
+        if val == "warning" { return "Warning" }
+        if val == "info" { return "Info" }
+    }
+    if facet == "status" {
+        if val == "online" { return "Online" }
+        if val == "warning" { return "Degraded" }
+        if val == "offline" { return "Offline" }
+        if val == "running" { return "Running" }
+        if val == "stopped" { return "Stopped" }
+        if val == "paused" { return "Paused" }
+        if val == "critical" { return "Critical" }
+        if val == "info" { return "Info" }
+    }
+    if facet == "level" {
+        if val == "healthy" { return "Healthy" }
+        if val == "warning" { return "Warning ${fleetview.domain.DISK_WARNING}–${fleetview.domain.DISK_CRITICAL - 1}%" }
+        if val == "critical" { return "Critical ≥${fleetview.domain.DISK_CRITICAL}%" }
+    }
+    if facet == "kind" {
+        if val == "server-offline" { return "Server offline" }
+        if val == "service-stopped" { return "Service stopped" }
+        if val == "disk-space" { return "Disk space" }
+    }
+    val.clone()
+}
+
+fn csv_chip_group(mut b: http.HtmlBuf, path: str, f: fleetview.domain.Filter, facet: str, selected: str, fleet: fleetview.domain.Fleet) {
+    let clean = fleetview.domain.csv_clean(selected)
+    if clean.len() == 0 { return }
+    for val in clean.split(",") {
+        let v = val.trim()
+        if v.len() == 0 { continue }
+        let next = f.clone()
+        let toggled = fleetview.domain.csv_toggle(clean, v)
+        if facet == "status" { next.status = toggled }
+        else if facet == "priority" { next.priority = toggled }
+        else if facet == "level" { next.level = toggled }
+        else if facet == "kind" { next.kind = toggled }
+        else if facet == "sgroup" { next.sgroup = toggled }
+        else if facet == "server" { next.server = toggled }
+        let lbl = chip_label(path, facet, v, fleet)
+        b.open("a", [("class", "active-chip"), ("href", filter_url(path, next)), ("title", "Remove filter"), ("aria-label", "Remove filter ${lbl}")])
+        b.elem("span", [], lbl)
+        b.elem("span", [("class", "x"), ("aria-hidden", "true")], "×")
+        b.close("a")
+    }
+}
+
+pub fn filter_chips(mut b: http.HtmlBuf, path: str, f: fleetview.domain.Filter, facets: str, fleet: fleetview.domain.Fleet) {
+    if !fleetview.domain.has_active_filters(f) { return }
+    b.open("div", [("class", "active-chips")])
+    if f.q.trim().len() > 0 {
+        let next = f.clone()
+        next.q = ""
+        b.open("a", [("class", "active-chip"), ("href", filter_url(path, next)), ("title", "Clear search query"), ("aria-label", "Clear search query ${f.q}")])
+        b.elem("span", [], "Search: ${f.q}")
+        b.elem("span", [("class", "x"), ("aria-hidden", "true")], "×")
+        b.close("a")
+    }
+    for facet in facets.split(",") {
+        let fk = facet.trim()
+        if fk == "status" { csv_chip_group(mut b, path, f, fk, f.status, fleet) }
+        else if fk == "priority" { csv_chip_group(mut b, path, f, fk, f.priority, fleet) }
+        else if fk == "level" { csv_chip_group(mut b, path, f, fk, f.level, fleet) }
+        else if fk == "kind" { csv_chip_group(mut b, path, f, fk, f.kind, fleet) }
+        else if fk == "sgroup" { csv_chip_group(mut b, path, f, fk, f.sgroup, fleet) }
+        else if fk == "server" { csv_chip_group(mut b, path, f, fk, f.server, fleet) }
+    }
+    if f.tag.trim().len() > 0 {
+        let next = f.clone()
+        next.tag = ""
+        b.open("a", [("class", "active-chip"), ("href", filter_url(path, next)), ("title", "Remove tag filter"), ("aria-label", "Remove tag filter ${f.tag}")])
+        b.elem("span", [], "#${f.tag}")
+        b.elem("span", [("class", "x"), ("aria-hidden", "true")], "×")
+        b.close("a")
+    }
+    b.open("a", [("href", path.clone()), ("class", "link-btn clear-all-link")])
+    icon(mut b, "reset", "icon clear-ic")
+    b.text("Clear all")
+    b.close("a")
+    b.close("div")
+}
+
+pub fn shell(
+    title: str,
+    section_label: str,
+    section_href: str,
+    leaf: str,
+    path: str,
+    fleet: fleetview.domain.Fleet,
+    alerts: Vec<fleetview.domain.Alert>,
+    f: fleetview.domain.Filter,
+    active_nav: str,
+    active_server: str,
+    has_custom: bool,
+    body: http.SafeHtml,
+) -> http.SafeHtml {
+    let b = http.HtmlBuf.with_capacity(98304)
+    b.raw("<!doctype html>")
+    b.open("html", [("lang", "en")])
+    b.open("head", [])
+    b.void_elem("meta", [("charset", "utf-8")])
+    b.void_elem("meta", [("name", "viewport"), ("content", "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content")])
+    b.void_elem("meta", [("name", "theme-color"), ("content", theme_meta_color(f.theme))])
+    b.void_elem("meta", [("name", "color-scheme"), ("content", theme_scheme(f.theme))])
+    b.elem("title", [], title)
+    b.void_elem("link", [("rel", "icon"), ("href", "/static/favicon.svg"), ("type", "image/svg+xml")])
+    b.void_elem("link", [("rel", "preload"), ("href", "/static/fonts/openmono-kinky-400.woff2"), ("as", "font"), ("type", "font/woff2"), ("crossorigin", "anonymous")])
+    b.void_elem("link", [("rel", "preload"), ("href", "/static/fonts/anton.woff2"), ("as", "font"), ("type", "font/woff2"), ("crossorigin", "anonymous")])
+    b.void_elem("link", [("rel", "stylesheet"), ("href", "/static/styles.css")])
+    b.void_elem("link", [("rel", "stylesheet"), ("href", theme_css_href(f.theme))])
+    b.close("head")
+
+    b.open("body", [])
+    ink_defs(mut b)
+    b.open("a", [("class", "skip-link"), ("href", "#main-content")])
+    b.text("Skip to content")
+    b.close("a")
+    b.void_elem("input", [("type", "checkbox"), ("id", "nav-toggle"), ("class", "nav-checkbox"), ("aria-label", "Toggle navigation")])
+    b.open("label", [("for", "nav-toggle"), ("class", "nav-overlay"), ("aria-label", "Close navigation")])
+    b.close("label")
+
+    b.open("div", [("class", "app-shell")])
+    render_sidebar(mut b, fleet, alerts.len(), active_nav, active_server, f, path, has_custom)
+
+    b.open("div", [("class", "main-col")])
+    b.open("header", [("class", "topbar")])
+    b.open("label", [("for", "nav-toggle"), ("class", "btn btn-outline btn-sm menu-btn"), ("aria-label", "Toggle navigation")])
+    icon(mut b, "menu", "icon")
+    b.close("label")
+    b.open("nav", [("class", "crumb"), ("aria-label", "Breadcrumb")])
+    let home_href = build_href("/overview", [("theme", f.theme.clone())])
+    b.open("a", [("href", home_href)])
+    b.text("Fleet")
+    b.close("a")
+    if section_label.len() > 0 {
+        b.elem("span", [("class", "sep"), ("aria-hidden", "true")], "/")
+        if leaf.len() > 0 {
+            b.open("a", [("href", section_href.clone())])
+            b.text(section_label)
+            b.close("a")
+            b.elem("span", [("class", "sep"), ("aria-hidden", "true")], "/")
+            b.elem("span", [("aria-current", "page")], leaf)
+        } else {
+            b.elem("span", [("aria-current", "page")], section_label)
+        }
+    }
+    b.close("nav")
+
+    // Global fleet search in topbar (always reachable on desktop, tablet drawer and phone).
+    b.open("form", [("method", "get"), ("action", "/search"), ("class", "top-search"), ("role", "search")])
+    icon(mut b, "search", "ts-icon")
+    let q_val = if path == "/search" { f.q.clone() } else { "" }
+    b.void_elem("input", [("type", "search"), ("name", "q"), ("value", q_val), ("class", "ts-input"), ("placeholder", "Search fleet…"), ("aria-label", "Search fleet"), ("autocomplete", "off"), ("autocapitalize", "none"), ("enterkeyhint", "search")])
+    if f.theme.len() > 0 { hidden_input(mut b, "theme", f.theme.clone()) }
+    b.close("form")
+
+    b.open("div", [("class", "topbar-right")])
+    // Zero-JS theme switcher: native <details> menu linking to ?theme= URLs that
+    // preserve current filters and are safe under strict CSP.
+    b.open("details", [("class", "theme-switch")])
+    b.open("summary", [("class", "btn btn-outline btn-sm theme-btn"), ("aria-label", "Switch color theme")])
+    icon(mut b, "sun", "icon")
+    b.elem("span", [("class", "theme-btn-label")], "Theme")
+    b.close("summary")
+    b.open("div", [("class", "theme-menu"), ("role", "group"), ("aria-label", "Color themes")])
+    for choice in theme_choices() {
+        let tf = f.clone()
+        tf.theme = normalize_theme(choice)
+        let thref = filter_url(path, tf)
+        let is_active = tf.theme == f.theme
+        let tattrs: Vec<(str, str)> = if is_active {
+            [("class", "theme-item is-active"), ("href", thref), ("aria-current", "true")]
+        } else {
+            [("class", "theme-item"), ("href", thref)]
+        }
+        b.open("a", tattrs)
+        b.open("span", [("class", "theme-swatch sw-${choice}"), ("aria-hidden", "true")])
+        b.close("span")
+        b.elem("span", [("class", "theme-item-label")], theme_label(choice))
+        if is_active {
+            icon(mut b, "check", "icon")
+        }
+        b.close("a")
+    }
+    b.close("div")
+    b.close("details")
+    b.open("a", [("class", "pill"), ("href", "/api/summary"), ("aria-label", "Summary JSON")])
+    icon(mut b, "code", "icon")
+    b.text("Summary JSON")
+    b.close("a")
+    b.close("div")
+    b.close("header")
+
+    b.open("main", [("class", "view-wrap"), ("id", "main-content"), ("tabindex", "-1")])
+    b.open("div", [("id", "view")])
+    let inline_tag_notice = active_server.len() > 0 && (f.notice.starts_with("tag_") || f.notice.starts_with("main_"))
+    if f.notice.len() > 0 && !inline_tag_notice {
+        let msg = notice_message(f.notice)
+        if msg.len() > 0 {
+            let kind = notice_kind(f.notice)
+            let ncls = if kind == "ok" { "notice-bar ok" } else if kind == "warn" { "notice-bar warn" } else if kind == "info" { "notice-bar info" } else { "notice-bar" }
+            let nrole = if kind == "warn" || kind == "crit" { "alert" } else { "status" }
+            let nic = if kind == "ok" { "check" } else if kind == "info" { "info" } else { "alert" }
+            b.open("div", [("class", ncls), ("role", nrole)])
+            b.open("span", [("class", "notice-left")])
+            icon(mut b, nic, "icon")
+            b.elem("span", [], msg)
+            b.close("span")
+            b.open("a", [("class", "link-btn muted-link notice-dismiss"), ("href", filter_url(path, f))])
+            b.text("Dismiss")
+            b.close("a")
+            b.close("div")
+        }
+    }
+    b.safe(body)
+    b.close("div")
+    b.close("main")
+
+    b.open("footer", [("class", "colophon")])
+    b.elem("span", [], "Fleet · Windows server monitoring · rendered by Blood · zero JavaScript")
+    b.open("span", [("class", "colophon-links")])
+    b.open("a", [("href", "/design")])
+    b.text("Design system")
+    b.close("a")
+    b.open("a", [("href", "/api/summary")])
+    b.text("JSON summary")
+    b.close("a")
+    b.open("a", [("href", "https://blood-lang.org/"), ("rel", "noopener noreferrer")])
+    b.text("blood-lang.org")
+    icon(mut b, "external", "icon ext-ic")
+    b.close("a")
+    b.close("span")
+    b.close("footer")
+
+    b.close("div")
+    b.close("div")
+    b.close("body")
+    b.close("html")
+    b.finish()
+}

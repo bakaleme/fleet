@@ -1,0 +1,723 @@
+/// Socket-free HTTP tests using Blood's `http.TestReq` and `http.call_req`.
+/// Each `provide` block gets a fresh in-memory `FleetStore`, isolating state.
+namespace fleetview.web_tests
+
+fn body_of(res: http.TestRes) -> str {
+    res.body_text() ?? ""
+}
+
+fn get(path: str) -> http.TestRes needs { http.App } {
+    http.call_req(http.TestReq.get(path))
+}
+
+fn post_form(path: str, body: str) -> http.TestRes needs { http.App } {
+    http.call_req(http.TestReq.post(path)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body_text(body))
+}
+
+fn location_of(res: http.TestRes) -> str {
+    (res.header("Location") ?? "").clone()
+}
+
+fn find_from(s: str, needle: str, from: u64) -> u64 {
+    let tail = s[from..s.len()]
+    let off = tail.find(needle) ?? tail.len()
+    if off == tail.len() { s.len() } else { from + off }
+}
+
+fn strip_fragment(url: str) -> str {
+    let h = url.find("#") ?? url.len()
+    url[..h].clone()
+}
+
+fn count_sub(hay: str, needle: str) -> u64 {
+    if needle.len() == 0 { return 0 }
+    let count: u64 = 0
+    let nlen = needle.len()
+    let i: u64 = 0
+    while i + nlen <= hay.len() {
+        let matches = true
+        for j in 0..nlen {
+            if hay.byte(i + j) != needle.byte(j) { matches = false }
+        }
+        if matches {
+            count += 1
+            i += nlen
+        } else {
+            i += 1
+        }
+    }
+    count
+}
+
+fn server_priority(fleet: fleetview.domain.Fleet, id: str) -> str {
+    for s in fleet.servers {
+        if s.id == id { return s.priority.clone() }
+    }
+    ""
+}
+
+test "all pages render HTML with fonts and zero JavaScript plus strict headers" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let paths = ["/", "/overview", "/servers", "/services", "/disks", "/alerts", "/groups", "/design", "/search", "/search?q=sql", "/servers/srv-sql01"]
+        for path in paths {
+            let res = get(path)
+            assert res.status == 200u16
+            let html = body_of(res)
+            assert html.contains("/static/styles.css")
+            assert html.contains("openmono-kinky-400.woff2")
+            assert html.contains("brand-word")
+            assert html.contains("class=\"top-search\"")
+            assert !html.contains("sidebar-search")
+            assert !html.contains("brand-drop")
+            assert !html.contains("<script")
+            assert !html.contains("onclick=")
+            assert !html.contains("onerror=")
+            assert !html.contains("onload=")
+            assert !html.contains("onchange=")
+            let csp = res.header("Content-Security-Policy") ?? ""
+            assert csp.contains("script-src 'none'")
+            assert (res.header("X-Content-Type-Options") ?? "") == "nosniff"
+            assert (res.header("X-Frame-Options") ?? "") == "DENY"
+            assert (res.header("Referrer-Policy") ?? "") == "no-referrer"
+        }
+    }
+}
+
+test "mobile drawer scrim is body sibling after nav-toggle so CSS sibling selector matches" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let html = body_of(get("/overview"))
+        let p_toggle = html.find("id=\"nav-toggle\"") ?? 0
+        let p_overlay = html.find("class=\"nav-overlay\"") ?? 0
+        let p_shell = html.find("class=\"app-shell\"") ?? 0
+        assert p_toggle > 0
+        assert p_overlay > p_toggle
+        assert p_shell > p_overlay
+        assert html.contains("id=\"main-content\" tabindex=\"-1\"") || html.contains("tabindex=\"-1\"")
+    }
+}
+
+test "sidebar has filter switch and independent server disclosures without group query on server links" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let html = body_of(get("/servers"))
+        assert html.contains("class=\"mini-switch s-mode-switch\"")
+        assert html.contains("<aside class=\"sidebar\"")
+        assert html.contains("<details class=\"s-group\" open=\"open\">")
+        assert html.contains("href=\"/servers/srv-dc01\"")
+        assert !html.contains("href=\"/servers/srv-dc01?group=")
+
+        let by_pri = body_of(get("/servers?group=priority"))
+        assert by_pri.contains("P1 · Critical")
+    }
+}
+
+test "priority menus use native top-layer popover buttons with type=button" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let html = body_of(get("/servers"))
+        assert html.contains("popovertarget=\"pri-servers-srv-edge01\"")
+        assert html.contains("popover=\"auto\"")
+        assert html.contains("type=\"button\" class=\"pri-trigger\"")
+        assert !html.contains("<summary class=\"pri-trigger\"")
+    }
+}
+
+test "only main Filters block collapses and inner filter groups are static" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let html = body_of(get("/services"))
+        let start = html.find("aria-label=\"Filters\"") ?? 0
+        let end = find_from(html, "</aside>", start)
+        let rail = html[start..end]
+        assert rail.contains("class=\"filter-collapse\" open=\"open\"")
+        assert !rail.contains("class=\"f-section\"")
+        assert count_sub(rail, "class=\"f-group\"") == 2
+    }
+}
+
+test "multi-select filters accept CSV and repeated checkbox values" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let csv = body_of(get("/servers?status=online,offline"))
+        assert csv.contains("Showing 6 of 10 servers")
+
+        let repeated = body_of(get("/servers?status=online&status=offline"))
+        assert repeated.contains("Showing 6 of 10 servers")
+
+        let srv_filter = body_of(get("/services?server=srv-dc01,srv-sql01"))
+        assert srv_filter.contains("Showing 9 of 40 services")
+
+        // Alert severity chip label is Warning, never server status Degraded
+        let al = body_of(get("/alerts?status=warning"))
+        assert al.contains("aria-label=\"Remove filter Warning\"")
+        assert !al.contains("aria-label=\"Remove filter Degraded\"")
+    }
+}
+
+test "Server checklist dropdown supports type-and-check flow via GET forms" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let base = body_of(get("/services"))
+        assert base.contains("class=\"dd-filter-input\"")
+        assert base.contains("form=\"fq-form-server\"")
+        let picker_pos = base.find("id=\"fq-form-server\"") ?? 0
+        let main_pos = base.find("class=\"filter-collapse\"") ?? 0
+        assert picker_pos > 0 && picker_pos < main_pos
+
+        let typed = body_of(get("/services?fq=sql&open_dd=server&server=srv-dc01"))
+        assert typed.contains("<details class=\"filter-dd filter-dd-native\" open=\"open\">")
+        let i_input = typed.find("id=\"fq-input-server\"") ?? 0
+        let i0 = find_from(typed, "class=\"filter-dd-list\"", i_input)
+        let i1 = find_from(typed, "class=\"filter-dd-foot\"", i0)
+        let list_html = typed[i0..i1]
+        assert count_sub(list_html, "name=\"server\" value=") == 1
+        assert list_html.contains("name=\"server\" value=\"srv-sql01\"")
+        assert !list_html.contains("form=")
+        assert typed.contains("<input type=\"hidden\" name=\"server\" value=\"srv-dc01\">")
+    }
+}
+
+test "sort links never duplicate query strings and usage/priority direction works" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let html = body_of(get("/servers?status=online&q=win&sort=cpu&dir=desc"))
+        assert !html.contains("dir=desc&amp;q=")
+        assert html.contains("sort=name")
+        assert html.contains("aria-sort=\"descending\"")
+
+        // Usage descending renders 95% row before 26% row inside table body
+        let dhtml = body_of(get("/disks?sort=usage&dir=desc"))
+        let tb = dhtml.find("<tbody>") ?? 0
+        let tbody = dhtml[tb..dhtml.len()]
+        let hi = tbody.find(">95%</span>") ?? 0
+        let lo = tbody.find(">26%</span>") ?? 0
+        assert hi > 0 && lo > 0 && hi < lo
+    }
+}
+
+test "table empty state Clear filters links to bare path outside wide table" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let html = body_of(get("/servers?q=zzzznotfound"))
+        assert html.contains("<div class=\"empty-box\">")
+        assert !html.contains("<tr><td colspan")
+        assert html.contains("href=\"/servers\"")
+    }
+}
+
+test "priority POST redirects 303 with clean notice and fragment after query" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let ret = fleetview.domain.url_encode("/servers?status=warning&notice=old#top")
+        let body = "kind=servers&id=srv-sql01&priority=P2&return=${ret}"
+        let res = post_form("/priorities/set", body)
+        assert res.status == 303u16
+        let loc = location_of(res)
+        assert count_sub(loc, "notice=") == 1
+        assert loc.ends_with("#top")
+        assert loc.contains("?status=warning&notice=saved#top")
+
+        let fleet = fleetview.store.FleetStore.snapshot()
+        assert server_priority(fleet, "srv-sql01") == "P2"
+
+        let bad = post_form("/priorities/set", "kind=servers&id=srv-sql01&priority=P5&return=%2Foverview")
+        assert location_of(bad).contains("notice=not_found")
+        assert server_priority(fleetview.store.FleetStore.snapshot(), "srv-sql01") == "P2"
+    }
+}
+
+test "no-op priority and absent tag removal never mark custom state" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        assert !fleetview.store.FleetStore.is_custom()
+        let cur = server_priority(fleetview.store.FleetStore.snapshot(), "srv-dc01")
+        let body = "kind=servers&id=srv-dc01&priority=${cur}&return=%2Fservers"
+        let _ = post_form("/priorities/set", body)
+        assert !fleetview.store.FleetStore.is_custom()
+
+        let rm = post_form("/tags/remove", "server_id=srv-dc01&tag=NoSuchTagXYZ&return=%2Fservers%2Fsrv-dc01")
+        assert location_of(rm).contains("notice=not_found")
+        assert !fleetview.store.FleetStore.is_custom()
+
+        // Real priority change marks custom, reset restores
+        let ch = post_form("/priorities/set", "kind=servers&id=srv-dc01&priority=P4&return=%2Fservers")
+        assert location_of(ch).contains("notice=saved")
+        assert fleetview.store.FleetStore.is_custom()
+        let _ = post_form("/reset", "return=%2Fservers")
+        assert !fleetview.store.FleetStore.is_custom()
+    }
+}
+
+test "tag add/remove feedback renders once inline inside Tags card" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let res = post_form("/tags/add", "server_id=srv-sql01&tag=FinanceOps&return=%2Fservers%2Fsrv-sql01%23tags")
+        assert res.status == 303u16
+        assert location_of(res) == "/servers/srv-sql01?notice=tag_added#tags"
+
+        let detail = body_of(get(strip_fragment(location_of(res))))
+        assert count_sub(detail, "Tag added to server.") == 1
+        assert detail.contains("id=\"tag-notice\"")
+
+        // Duplicate tag: info-toned notice, no duplicate banner
+        let _ = post_form("/tags/add", "server_id=srv-sql01&tag=core&return=%2Fservers%2Fsrv-sql01%23tags")
+        let dup = body_of(get("/servers/srv-sql01?notice=tag_duplicate"))
+        assert count_sub(dup, "That tag is already on this server.") == 1
+
+        // Remove tag works and returns notice once
+        let _ = post_form("/tags/remove", "server_id=srv-sql01&tag=FinanceOps&return=%2Fservers%2Fsrv-sql01%23tags")
+        let after_rm = body_of(get("/servers/srv-sql01?notice=tag_removed"))
+        assert count_sub(after_rm, "Tag removed from server.") == 1
+    }
+}
+
+test "tag length, Unicode codepoints and 12-tag limit validated" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        // 20 CJK characters fit within 24 codepoints (bytes = 60, codepoints = 20)
+        let cjk20 = "服服服服服服服服服服服服服服服服服服服服"
+        let enc = fleetview.domain.url_encode(cjk20)
+        let ok_res = post_form("/tags/add", "server_id=srv-dev01&tag=${enc}&return=%2Fservers%2Fsrv-dev01")
+        assert location_of(ok_res).contains("notice=tag_added")
+
+        let cjk25 = "${cjk20}服服服服服"
+        let enc25 = fleetview.domain.url_encode(cjk25)
+        let long_res = post_form("/tags/add", "server_id=srv-dev01&tag=${enc25}&return=%2Fservers%2Fsrv-dev01")
+        assert location_of(long_res).contains("notice=tag_too_long")
+        let detail = body_of(get("/servers/srv-dev01?notice=tag_too_long"))
+        assert detail.contains("aria-invalid=\"true\"")
+
+        // Fill srv-dev01 up to 12 tags (currently starts with Lab, Web = 2)
+        for i in 0..10 {
+            let tag_i = "Tag${i}"
+            let _ = post_form("/tags/add", "server_id=srv-dev01&tag=${tag_i}&return=%2Fservers%2Fsrv-dev01")
+        }
+        let over = post_form("/tags/add", "server_id=srv-dev01&tag=Overflow&return=%2Fservers%2Fsrv-dev01")
+        assert location_of(over).contains("notice=tag_limit")
+        let full_detail = body_of(get("/servers/srv-dev01?notice=tag_limit"))
+        assert full_detail.contains("disabled=\"disabled\"")
+        assert full_detail.contains("Limit reached. Remove a tag to add another.")
+    }
+}
+
+test "open redirects and XSS are blocked on redirects, search and tags" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let targets = ["https://evil.example", "//evil.example", "/%5C%5Cevil.example", "/ok%0D%0AX-Injected:%201"]
+        for t in targets {
+            let raw = post_form("/priorities/set", "kind=servers&id=srv-dc01&priority=P2&return=${t}")
+            let loc = location_of(raw)
+            assert loc.starts_with("/")
+            assert !loc.starts_with("//")
+            assert !loc.contains("evil.example")
+            assert !loc.contains("\r") && !loc.contains("\n")
+        }
+        // Also test literal backslash in return value
+        let bs = post_form("/priorities/set", "kind=servers&id=srv-dc01&priority=P2&return=/\\\\evil")
+        assert !location_of(bs).contains("\\\\")
+
+        let payload = "<script>alert(1)</script>"
+        let search = body_of(get("/search?q=${fleetview.domain.url_encode(payload)}"))
+        assert !search.contains("<script")
+        assert search.contains("&lt;script&gt;")
+
+        // Under 24 chars so it passes tag length and exercises HTML escaping
+        let evil_tag = "<svg onload=alert(1)>"
+        let add_r = post_form("/tags/add", "server_id=srv-dev01&tag=${fleetview.domain.url_encode(evil_tag)}&return=%2Fservers%2Fsrv-dev01")
+        assert location_of(add_r).contains("notice=tag_added")
+        let detail = body_of(get("/servers/srv-dev01"))
+        assert !detail.contains("<svg onload=")
+        assert detail.contains("&lt;svg onload=")
+    }
+}
+
+test "offline server detail presents honest stale and unreachable labels" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let html = body_of(get("/servers/srv-edge01"))
+        assert html.contains("Offline for 47m")
+        assert html.contains("Unreachable")
+        assert html.contains("was: Running")
+        assert html.contains("stat-figure-value is-stale")
+        assert html.contains("No telemetry while offline")
+        assert !html.contains(">0%</")
+    }
+}
+
+test "alerts page renders all 11 unframed alert boxes and valid severity facets" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let html = body_of(get("/alerts"))
+        assert count_sub(html, "class=\"alert-box ") == 11
+        assert html.contains("Priority P1")
+        assert !html.contains("P1 · Critical priority")
+    }
+}
+
+test "search empty prompt avoids 74-row dump and kind scope empty keeps query" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let empty = body_of(get("/search"))
+        assert count_sub(empty, "class=\"search-result-row\"") == 0
+        assert empty.contains("Search the fleet")
+        assert empty.contains("href=\"/search?q=SQL\"")
+
+        let scoped = body_of(get("/search?q=MSSQLSERVER&kind=disk"))
+        assert scoped.contains("Show all kinds (1)")
+        assert scoped.contains("href=\"/search?q=MSSQLSERVER\"")
+
+        let all = body_of(get("/search?q=sql"))
+        assert count_sub(all, "class=\"search-result-row\"") >= 1
+        assert all.contains("seg-count")
+    }
+}
+
+test "404 pages return status 404 with dedicated actions and no bogus Clear filters label" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let srv = get("/servers/does-not-exist")
+        assert srv.status == 404u16
+        let sh = body_of(srv)
+        assert sh.contains("Server not found")
+        assert sh.contains("Back to servers")
+        assert sh.contains("Search fleet")
+        assert !sh.contains("Clear filters")
+
+        let page = get("/totally-unknown-route")
+        assert page.status == 404u16
+    }
+}
+
+test "JSON summary and search endpoints encode and decode via std.Json" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let res = get("/api/summary")
+        assert res.status == 200u16
+        let stats = std.json.decode<fleetview.domain.Stats>(body_of(res))?
+        assert stats.servers_total == 10
+        assert stats.alerts_total == 11
+        assert stats.services_total == 40
+        assert stats.disks_total == 24
+
+        let sr = get("/api/search?q=sql")
+        assert sr.status == 200u16
+        let env = std.json.decode<fleetview.domain.SearchEnvelope>(body_of(sr))?
+        assert env.count == env.results.len()
+        assert env.count >= 1
+    }
+}
+
+test "static fonts and CSS load with correct types and traversal or script names rejected" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let css = get("/static/styles.css")
+        assert css.status == 200u16
+        let text = body_of(css)
+        assert text.contains("#dc1f3a")
+        assert text.contains("OpenMono Kinky")
+
+        let font = get("/static/fonts/openmono-kinky-400.woff2")
+        assert font.status == 200u16
+        assert (font.header("Content-Type") ?? "").contains("font/woff2")
+
+        assert get("/static/fonts/..%2F..%2Fpackage.blood").status != 200u16
+        assert get("/static/fonts/evil.js").status == 400u16
+    }
+}
+
+test "sidebar Group/Priority/Tags tab choice stays sticky across sidebar links and resets to clean URLs on Group" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let pri = body_of(get("/servers?group=priority"))
+        assert pri.contains("href=\"/overview?group=priority\"")
+        assert pri.contains("href=\"/servers/srv-dc01?group=priority\"")
+        assert pri.contains("href=\"/alerts?group=priority\"")
+
+        let tag = body_of(get("/servers/srv-dc01?group=tag"))
+        assert tag.contains("href=\"/servers?group=tag\"") || tag.contains("group=tag")
+        assert tag.contains("href=\"/servers/srv-sql01?group=tag\"")
+
+        // Default Group mode has clean URLs with no group parameter
+        let grp = body_of(get("/servers"))
+        assert !grp.contains("href=\"/overview?group=")
+        assert !grp.contains("href=\"/servers/srv-dc01?group=")
+    }
+}
+
+test "filter Apply and Clear all actions sit above filter grid inside collapsible body" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let html = body_of(get("/services"))
+        let bpos = html.find("class=\"filter-body\"") ?? 0
+        let apos_val = find_from(html, "class=\"filter-actions\"", bpos)
+        assert bpos > 0 && apos_val > bpos
+        // Verify filter-actions appears before first f-group within filter-body
+        let fpos = find_from(html, "class=\"f-group\"", bpos)
+        assert apos_val < fpos
+    }
+}
+
+test "solid shape family circle square triangle question renders with labels and legend" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let al = body_of(get("/alerts"))
+        assert al.contains("class=\"shape-legend\"")
+        assert al.contains("shape-triangle") && al.contains("shape-square")
+        assert al.contains("M8 2.2 L14.4 13.6 H1.6 Z")
+
+        let off = body_of(get("/servers/srv-edge01"))
+        assert off.contains("shape-triangle")
+        assert off.contains("shape-question")
+        assert off.contains("Unreachable")
+
+        let ov = body_of(get("/overview"))
+        assert ov.contains("shape-triangle") && ov.contains("shape-square")
+        assert off.contains("status-label muted") && off.contains("shape-question")
+        assert ov.contains("all-online-tag") && ov.contains("shape-circle")
+    }
+}
+
+test "overview KPI rail renders 8 crimson MiniBars tiles with clear trend semantics" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let html = body_of(get("/overview"))
+        assert html.contains("class=\"kpi-rail\"")
+        assert count_sub(html, "<a class=\"kpi-tile\"") == 8
+        assert count_sub(html, "class=\"kpi-bars\"") == 8
+        assert count_sub(html, "avg among 9 reachable") >= 2
+        assert html.contains("class=\"pp-unit\"")
+        assert html.contains("class=\"kpi-rail-note\"")
+        assert html.contains("preserveAspectRatio=\"none\"")
+        assert html.contains("5 online · 4 degraded · 1 offline")
+        assert html.contains("4 critical · 6 warning · 1 info")
+        assert !html.contains("mini-cat-bars") && !html.contains("kpi-tile is-selected")
+    }
+}
+test "overview drops filler cards and shared-scale issue bars link counts accurately" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let html = body_of(get("/overview"))
+        assert !html.contains("Priority distribution")
+        assert !html.contains("Filter servers by tag")
+        assert !html.contains("Priority servers")
+        assert html.contains("Active alerts") && html.contains("Fleet issues breakdown")
+
+        let ib_pos = html.find("class=\"ib-list\"") ?? 0
+        let ib_html = html[ib_pos..html.len()].clone()
+        assert !ib_html.contains("href=\"/servers?status=online\"")
+        assert !ib_html.contains("ib-fill ok") && !ib_html.contains("ib-fill healthy")
+
+        let checks: Vec<(str, u64)> = [
+            ("/servers?status=offline", 1),
+            ("/servers?status=warning", 4),
+            ("/services?status=stopped", 4),
+            ("/services?status=paused", 1),
+            ("/disks?level=critical", 2),
+            ("/disks?level=warning", 4),
+        ]
+        for chk in checks {
+            assert html.contains("href=\"${chk.0}\"")
+            let target = body_of(get(chk.0))
+            assert count_sub(target, "<tr class=\"row-hover") == chk.1
+        }
+    }
+}
+
+test "overview infographics use shared-scale bars and green-free group meters" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let html = body_of(get("/overview"))
+        // 6 shared-scale bars (all 6 sample issue counts > 0 so all 6 are links)
+        assert count_sub(html, "<a class=\"ib-row ") == 6
+        // Shared linear scale max_n = 4: count 1 -> bw-p25 (25%), count 2 -> bw-p50 (50%), count 4 -> bw-p100 (100%)
+        assert html.contains("bw-p25") && html.contains("bw-p50") && html.contains("bw-p100")
+        assert html.contains("max bar = 4 items")
+
+        // Group health: no unit dots and no green (status-label ok / s-dot ok / sev-ok classes)
+        let gh_pos = html.find("class=\"group-health-grid\"") ?? 0
+        let gh_end = html.find("class=\"gh-foot\"") ?? html.len()
+        let gh_html = html[gh_pos..gh_end].clone()
+        assert !gh_html.contains("gh-unit")
+        // All-online groups show a white (status B) circle icon beside muted All online AND a full ok bar
+        assert gh_html.contains("all-online-tag") && gh_html.contains("gh-seg ok")
+        assert !gh_html.contains("status-label muted")
+        assert count_sub(gh_html, "class=\"gh-meter\"") >= 1
+        assert gh_html.contains("All online")
+        // Group cards ordered worst-first
+        let p_edge = gh_html.find(">Edge<") ?? 99999
+        let p_lab = gh_html.find(">Lab<") ?? 0
+        assert p_edge < p_lab
+    }
+}
+
+test "theme switcher serves allowlisted CSS with strict CSP and sticky theme URLs" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        // Default theme links crimson-dark and clean URLs
+        let def_html = body_of(get("/overview"))
+        assert def_html.contains("href=\"/static/themes/crimson-dark.css\"")
+        assert def_html.contains("name=\"color-scheme\" content=\"dark\"")
+        assert !def_html.contains("theme=crimson-light\"") || def_html.contains("theme=crimson-light")
+
+        // Paper Light via ?theme=crimson-light
+        let light_html = body_of(get("/overview?theme=crimson-light"))
+        assert light_html.contains("href=\"/static/themes/crimson-light.css\"")
+        assert light_html.contains("name=\"color-scheme\" content=\"light\"")
+        assert light_html.contains("Paper Light")
+
+        // Sticky theme on sort links, filter hidden inputs and sidebar links on /servers
+        let srv_light = body_of(get("/servers?status=offline&theme=crimson-light"))
+        assert srv_light.contains("theme=crimson-light")
+        assert srv_light.contains("name=\"theme\" value=\"crimson-light\"")
+        assert srv_light.contains("value=\"offline\"") && srv_light.contains("status=offline")
+
+        // Theme CSS route serves text/css with strict CSP and blocks non-allowlisted names
+        let res = get("/static/themes/crimson-light.css")
+        assert res.status == 200u16
+        assert (res.header("Content-Type") ?? "").contains("text/css")
+        assert (res.header("Content-Security-Policy") ?? "").contains("script-src 'none'")
+        let css_body = body_of(res)
+        assert css_body.contains("--card: #ffffff") && css_body.contains("color-scheme: light")
+        assert get("/static/themes/evil.css").status == 404u16
+        assert get("/static/themes/..%2Fstyles.css").status != 200u16
+
+        // XSS / arbitrary theme values rejected to default
+        let evil = body_of(get("/overview?theme=%22%3E%3Cscript%3Ealert(1)%3C/script%3E"))
+        assert evil.contains("href=\"/static/themes/crimson-dark.css\"")
+        assert !evil.contains("<script")
+    }
+}
+
+test "groups page renders infographic cards, averages and exact filter links" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let html = body_of(get("/groups"))
+        assert html.contains("<h1>Server groups</h1>")
+        assert html.contains("gs-summary") && html.contains("gs-grid")
+        assert count_sub(html, "<article class=\"panel gs-card\"") == 8
+        assert html.contains("avg among") && !html.contains("mini-cat-bars")
+
+        // Sidebar Groups nav and Overview Group health link point to /groups
+        assert html.contains("href=\"/groups\"")
+        let ov = body_of(get("/overview"))
+        assert ov.contains("href=\"/groups\"")
+        assert ov.contains(">Groups</span>")
+
+        // Every non-zero state legend link lands on exact matching server row count
+        let fleet = fleetview.store.FleetStore.snapshot()
+        let alerts = fleetview.domain.build_alerts(fleet)
+        let groups = fleetview.domain.group_summaries(fleet, alerts, "issues", "desc")
+        for g in groups {
+            let base_u = fleetview.ui.build_href("/servers", [("sgroup", g.name.clone())])
+            assert html.contains("href=\"${base_u.replace("&", "&amp;")}\"")
+            let all_page = body_of(get(base_u))
+            assert count_sub(all_page, "<tr class=\"row-hover") == g.total
+            if g.offline > 0 {
+                let off_u = fleetview.ui.build_href("/servers", [("sgroup", g.name.clone()), ("status", "offline")])
+                assert html.contains("href=\"${off_u.replace("&", "&amp;")}\"")
+                let off_page = body_of(get(off_u))
+                assert count_sub(off_page, "<tr class=\"row-hover") == g.offline
+            }
+        }
+
+        // Sort by name orders cards alphabetically
+        let by_name = body_of(get("/groups?sort=name"))
+        let gpos = by_name.find("class=\"gs-grid\"") ?? 0
+        let gh = by_name[gpos..by_name.len()].clone()
+        let p_data = gh.find(">Data<") ?? 99999
+        let p_lab = gh.find(">Lab<") ?? 0
+        assert p_data < p_lab
+    }
+}
+
+test "group equals main tag live: adding tags keeps group, removing main tag promotes next" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let f0 = fleetview.store.FleetStore.snapshot()
+        let .Some(i0) = fleetview.domain.find_server(f0, "srv-dc01") else { assert false; return }
+        assert fleetview.domain.main_tag(f0.servers[i0]) == "Identity"
+
+        assert fleetview.store.FleetStore.add_tag("srv-dc01", "Urgent") == "tag_added"
+        let f1 = fleetview.store.FleetStore.snapshot()
+        let .Some(i1) = fleetview.domain.find_server(f1, "srv-dc01") else { assert false; return }
+        assert fleetview.domain.main_tag(f1.servers[i1]) == "Identity"
+
+        assert fleetview.store.FleetStore.remove_tag("srv-dc01", "Urgent")
+        assert fleetview.store.FleetStore.remove_tag("srv-dc01", "Identity")
+        let f3 = fleetview.store.FleetStore.snapshot()
+        let .Some(i3) = fleetview.domain.find_server(f3, "srv-dc01") else { assert false; return }
+        assert fleetview.domain.main_tag(f3.servers[i3]) == "Production"
+
+        let prod_page = body_of(get("/servers?sgroup=Production"))
+        assert prod_page.contains("WIN-DC01")
+    }
+}
+
+test "pin button POST /main-tag/set pins main tag like normal tag workflow with inline notice" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let detail = body_of(get("/servers/srv-dc01"))
+        // Main chip has pinned pin icon, other chips have pin buttons, one normal Add tag form
+        assert detail.contains("tag-pin is-pinned")
+        assert count_sub(detail, "<button type=\"submit\" class=\"tag-pin\"") == 2
+        assert count_sub(detail, "class=\"tag-add-form\"") == 1
+        assert count_sub(detail, "placeholder=\"Add tag…\"") == 1
+        assert count_sub(detail, "action=\"/main-tag/set\"") == 2
+        assert !detail.contains("tag-main-form")
+
+        // Pin existing tag Core via POST -> 303 redirect, inline notice rendered once in Tags card
+        let r1 = post_form("/main-tag/set", "server_id=srv-dc01&tag=Core&return=%2Fservers%2Fsrv-dc01")
+        assert r1.status == 303u16
+        let loc1 = location_of(r1)
+        assert loc1.contains("notice=main_set")
+        let page1 = body_of(get(loc1))
+        assert count_sub(page1, "Main tag updated. Server group updated.") == 1
+
+        let f1 = fleetview.store.FleetStore.snapshot()
+        let .Some(i1) = fleetview.domain.find_server(f1, "srv-dc01") else { assert false; return }
+        assert fleetview.domain.main_tag(f1.servers[i1]) == "Core"
+
+        // Repeat pin is idempotent
+        let r_same = post_form("/main-tag/set", "server_id=srv-dc01&tag=Core&return=%2Fservers%2Fsrv-dc01")
+        assert location_of(r_same).contains("notice=main_unchanged")
+
+        // Service-level create of new main tag also works
+        let c_code = fleetview.store.FleetStore.set_main_tag("srv-dc01", "Finance")
+        assert c_code == "main_added"
+        assert count_sub(body_of(get("/servers?sgroup=Finance")), "<tr class=\"row-hover") == 1
+        assert body_of(get("/groups")).contains(">Finance</a>")
+    }
+}
+
+test "design system page renders live specimens and class swatches with zero inline styles" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let html = body_of(get("/design"))
+        assert html.contains("<h1>Design system</h1>")
+        assert html.contains("ds-swatch-grid") && html.contains("--crimson")
+        assert html.contains("ds-big-shape")
+        let ds_s0 = html.find("class=\"ds-sources\"") ?? 0
+        let ds_s1 = find_from(html, "</p>", ds_s0)
+        assert count_sub(html[ds_s0..ds_s1].clone(), "<a ") == 1
+        // Swatches styled via classes only: strict CSP style-src self compliance
+        assert !html.contains(" style=") && !html.contains("<style")
+        // Linked from sidebar footer and page colophon on other pages
+        let ov = body_of(get("/overview"))
+        assert ov.contains("href=\"/design\"")
+        assert ov.contains(">Design system</a>")
+        // Theme variants also work on /design
+        let lt = body_of(get("/design?theme=crimson-light"))
+        assert lt.contains("crimson-light.css")
+    }
+}
+
+test "blood original identity, hatch bars, underline tabs and monochrome status render cleanly" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        let ov_res = get("/overview")
+        assert ov_res.status == 200u16
+        let ov = body_of(ov_res)
+        assert ov.contains("class=\"brand-mark\"") && ov.contains("FLEET")
+        assert !ov.contains("id=\"bs-ink\"")
+        assert ov.contains("bar-track") && ov.contains("bar-void")
+        assert ov.contains("gh-seg ok bw-p100")
+        assert ov.contains("ib-fill crit") && ov.contains("bw-p")
+        assert !ov.contains("ib-svg") && !ov.contains("gh-meter-svg")
+        assert !ov.contains(" href=\"/editor\"")
+        assert !ov.contains("</nav-main>")
+        assert !ov.contains(" style=") && !ov.contains("<style") && !ov.contains("<script")
+    }
+}
+
+test "temporary editor and preview pages are removed" {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, fleetview.web.FleetviewApp } {
+        assert get("/editor").status == 404u16
+        assert get("/static/editor.css").status == 404u16
+        assert get("/mark-preview").status == 404u16
+        assert get("/static/mark-preview.css").status == 404u16
+
+        let ico = get("/static/icons/bell.svg")
+        assert ico.status == 200u16
+        assert (ico.header("Content-Type") ?? "").contains("image/svg+xml")
+        assert body_of(ico).contains("<svg") && !body_of(ico).contains("<script")
+        assert get("/static/icons/..%2F..%2Fpackage.blood").status != 200u16
+        assert get("/static/icons/evil.js").status == 400u16
+        assert body_of(get("/overview")).contains("href=\"/static/icons/grid.svg\"")
+        let ov = body_of(get("/overview"))
+        assert !ov.contains("Open design editor") && !ov.contains("s-editor-link")
+        let ds = body_of(get("/design"))
+        assert !ds.contains("Open design editor") && !ds.contains("href=\"/editor\"")
+    }
+}

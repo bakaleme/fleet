@@ -1,0 +1,184 @@
+/// Server groups page (`/groups`): posture summary, sortable group infographic
+/// cards with state distribution bars, clickable state counts, and reachable-only
+/// CPU / memory averages with real 12-interval crimson MiniBars trends.
+/// Pure function over domain values — zero JS, strict-CSP external CSS classes.
+namespace fleetview.ui
+
+priv fn group_state_bar(mut b: http.HtmlBuf, g: fleetview.domain.GroupSummary) {
+    b.open("div", [("class", "gs-bar")])
+    b.open("svg", [("class", "gs-bar-svg"), ("viewBox", "0 0 1000 8"), ("preserveAspectRatio", "none"), ("aria-hidden", "true")])
+    if g.total > 0 {
+        let x0 = 0u64
+        let x1 = (g.online * 1000) / g.total
+        let x2 = ((g.online + g.warn) * 1000) / g.total
+        let x3 = 1000u64
+        if x1 > x0 {
+            b.open("rect", [("class", "gs-seg gs-ok"), ("x", "0"), ("y", "0"), ("width", "${x1}"), ("height", "8")])
+            b.close("rect")
+        }
+        if x2 > x1 {
+            b.open("rect", [("class", "gs-seg gs-warn"), ("x", "${x1}"), ("y", "0"), ("width", "${x2 - x1}"), ("height", "8")])
+            b.close("rect")
+        }
+        if x3 > x2 {
+            b.open("rect", [("class", "gs-seg gs-crit"), ("x", "${x2}"), ("y", "0"), ("width", "${x3 - x2}"), ("height", "8")])
+            b.close("rect")
+        }
+        if g.online > 0 && g.warn + g.offline > 0 {
+            b.open("line", [("class", "gs-grout"), ("x1", "${x1}"), ("x2", "${x1}"), ("y1", "0"), ("y2", "8"), ("vector-effect", "non-scaling-stroke")])
+            b.close("line")
+        }
+        if g.offline > 0 && g.online + g.warn > 0 {
+            b.open("line", [("class", "gs-grout"), ("x1", "${x2}"), ("x2", "${x2}"), ("y1", "0"), ("y2", "8"), ("vector-effect", "non-scaling-stroke")])
+            b.close("line")
+        }
+    }
+    b.close("svg")
+    b.close("div")
+}
+
+priv fn state_legend_item(mut b: http.HtmlBuf, gname: str, label: str, count: u64, status_q: str, tone: str) {
+    if count > 0 {
+        let href = build_href("/servers", [("sgroup", gname.clone()), ("status", status_q.clone())])
+        b.open("a", [("class", "gs-lg"), ("href", href), ("title", "Filter ${gname} servers by ${label}")])
+        b.open("span", [("class", "s-dot ${tone}"), ("aria-hidden", "true")])
+        b.close("span")
+        b.elem("span", [], "${count} ${label}")
+        b.close("a")
+    } else {
+        b.open("span", [("class", "gs-lg is-zero")])
+        b.open("span", [("class", "s-dot"), ("aria-hidden", "true")])
+        b.close("span")
+        b.elem("span", [], "0 ${label}")
+        b.close("span")
+    }
+}
+
+priv fn group_metric(mut b: http.HtmlBuf, label: str, avg: u64, reachable: u64, series: Vec<u64>, gname: str) {
+    b.open("div", [("class", "gs-metric")])
+    b.open("div", [("class", "gs-m-top")])
+    b.elem("span", [("class", "gs-m-label")], label)
+    if reachable == 0 {
+        b.elem("span", [("class", "gs-m-val is-stale")], "—")
+    } else {
+        b.elem("span", [("class", "gs-m-val")], "${avg}%")
+    }
+    b.close("div")
+    if reachable > 0 {
+        mini_bars(mut b, SparkSpec {
+            values: series.clone(),
+            max_val: 0,
+            tip: "${label} among ${reachable} reachable servers in ${gname} over the last hour (now ${avg}%, relative bar heights)",
+        })
+    } else {
+        b.elem("div", [("class", "gs-no-bars")], "No live telemetry")
+    }
+    let sub_txt = if reachable == 0 { "no reachable servers" } else { "avg among ${reachable} reachable" }
+    b.elem("span", [("class", "gs-m-sub")], sub_txt)
+    b.close("div")
+}
+
+priv fn group_card(mut b: http.HtmlBuf, g: fleetview.domain.GroupSummary) {
+    b.open("article", [("class", "panel gs-card")])
+    b.open("div", [("class", "gs-head")])
+    b.open("a", [("class", "gs-name"), ("href", build_href("/servers", [("sgroup", g.name.clone())]))])
+    b.text(g.name)
+    b.close("a")
+    if g.offline > 0 {
+        status_label(mut b, "${g.offline} offline", "crit", true)
+    } else if g.warn > 0 {
+        status_label(mut b, "${g.warn} degraded", "warn", true)
+    } else {
+        status_label(mut b, "Healthy", "ok", false)
+    }
+    b.close("div")
+
+    group_state_bar(mut b, g)
+
+    b.open("div", [("class", "gs-legend")])
+    state_legend_item(mut b, g.name, "online", g.online, "online", "ok")
+    state_legend_item(mut b, g.name, "degraded", g.warn, "warning", "warn")
+    state_legend_item(mut b, g.name, "offline", g.offline, "offline", "crit")
+    b.close("div")
+
+    b.open("div", [("class", "gs-metrics")])
+    group_metric(mut b, "Avg CPU", g.avg_cpu, g.reachable, g.cpu_series.clone(), g.name)
+    group_metric(mut b, "Avg memory", g.avg_ram, g.reachable, g.ram_series.clone(), g.name)
+    b.close("div")
+
+    b.open("div", [("class", "gs-foot")])
+    let meta_cls = if g.alerts > 0 { "gs-foot-meta has-alerts" } else { "gs-foot-meta" }
+    let al_tip = "${g.alerts} active alerts (${g.critical_alerts} critical) on servers in ${g.name}"
+    let srv_noun = if g.total == 1 { "server" } else { "servers" }
+    let al_noun = if g.alerts == 1 { "alert" } else { "alerts" }
+    b.open("span", [("class", meta_cls), ("title", al_tip)])
+    b.text("${g.total} ${srv_noun} · ${g.alerts} ${al_noun}")
+    b.close("span")
+    b.open("a", [("class", "link-btn"), ("href", build_href("/servers", [("sgroup", g.name.clone())]))])
+    b.text("Servers →")
+    b.close("a")
+    b.close("div")
+    b.close("article")
+}
+
+pub fn groups_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.domain.Alert>, f: fleetview.domain.Filter, has_custom: bool) -> http.SafeHtml {
+    let b = http.HtmlBuf.with_capacity(98304)
+    let sort_key = if f.sort.len() > 0 { f.sort.clone() } else { "issues" }
+    let eff_dir = if f.sort == "" { "desc" } else { f.dir.clone() }
+    let groups = fleetview.domain.group_summaries(fleet, alerts, sort_key, eff_dir)
+
+    let total_groups = groups.len()
+    let healthy: u64 = 0
+    let degraded: u64 = 0
+    let with_offline: u64 = 0
+    for g in groups {
+        if g.offline > 0 { with_offline += 1 }
+        else if g.warn > 0 { degraded += 1 }
+        else { healthy += 1 }
+    }
+
+    page_head(mut b, "Server groups", "${total_groups} main-tag groups · ${fleet.servers.len()} Windows servers · first tag is main tag · averages among reachable", "All servers", "/servers")
+
+    // Posture summary strip (typographic cells, no filler pills)
+    b.open("div", [("class", "gs-summary"), ("role", "group"), ("aria-label", "Group posture summary")])
+    let cells: Vec<(str, u64)> = [
+        ("Server groups", total_groups),
+        ("Healthy groups", healthy),
+        ("Degraded groups", degraded),
+        ("With offline servers", with_offline),
+    ]
+    for c in cells {
+        b.open("div", [("class", "gs-stat")])
+        b.elem("span", [("class", "gs-stat-label")], c.0)
+        b.elem("span", [("class", "gs-stat-val")], "${c.1}")
+        b.close("div")
+    }
+    b.close("div")
+
+    // Sort controls (native GET links via sort_url; theme param carried automatically)
+    b.open("div", [("class", "gs-sort-row")])
+    b.elem("span", [("class", "sort-label muted")], "Sort")
+    let sorts: Vec<(str, str, str)> = [
+        ("issues", "Issues first", "desc"),
+        ("name", "Name", "asc"),
+        ("cpu", "Avg CPU", "desc"),
+        ("alerts", "Open alerts", "desc"),
+    ]
+    for item in sorts {
+        let is_on = sort_key == item.0
+        let cls = if is_on { "sort-link-btn is-on" } else { "sort-link-btn" }
+        b.open("a", [("class", cls), ("href", sort_url("/groups", f, item.0, item.2))])
+        b.text(item.1)
+        if is_on { b.text(if eff_dir == "desc" { " ↓" } else { " ↑" }) }
+        b.close("a")
+    }
+    b.close("div")
+
+    b.open("div", [("class", "gs-grid")])
+    for g in groups {
+        group_card(mut b, g)
+    }
+    b.close("div")
+
+    shell("Server groups — Fleet", "Groups", "/groups", "", "/groups", fleet, alerts, f, "groups", "", has_custom, b.finish())
+}

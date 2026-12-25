@@ -1,0 +1,211 @@
+/// Sidebar component: clean typographic wordmark, primary views and a calm
+/// server browser grouped by Group / Priority / Tags.
+///
+/// Global search lives in the topbar (`shell`), not the sidebar. Groups are
+/// native `<details>` disclosures: only groups containing the active server
+/// (or the first group when no server is active) open by default, so the
+/// sidebar stays compact on small fleets and at 600+ servers.
+namespace fleetview.ui
+
+priv fn nav_item(mut b: http.HtmlBuf, href: str, icon_name: str, label: str, active: bool, count: u64, is_alerts: bool, show_count: bool) {
+    let cls = if active { "nav-item is-active" } else { "nav-item" }
+    let attrs: Vec<(str, str)> = if active {
+        [("class", cls), ("href", href.clone()), ("aria-current", "page")]
+    } else {
+        [("class", cls), ("href", href.clone())]
+    }
+    b.open("a", attrs)
+    icon(mut b, icon_name, "icon")
+    b.elem("span", [("class", "nav-label")], label)
+    if show_count {
+        if is_alerts && count > 0 {
+            b.elem("span", [("class", "nav-count pill-count")], "${count}")
+        } else {
+            b.elem("span", [("class", "nav-count")], "${count}")
+        }
+    }
+    b.close("a")
+}
+
+fn sticky_href(path: str, f: fleetview.domain.Filter) -> str {
+    let g = if f.group == "priority" || f.group == "tag" { f.group.clone() } else { "" }
+    build_href(path, [("group", g), ("theme", f.theme.clone())])
+}
+
+priv fn server_group_row(mut b: http.HtmlBuf, s: fleetview.domain.Server, active_server: str, f: fleetview.domain.Filter) {
+    let current = active_server.len() > 0 && active_server == s.id
+    let cls = if current { "s-row is-current" } else { "s-row" }
+    let href = sticky_href("/servers/${s.id}", f)
+    let attrs: Vec<(str, str)> = if current {
+        [("class", cls), ("href", href), ("aria-current", "page")]
+    } else {
+        [("class", cls), ("href", href)]
+    }
+    b.open("a", attrs)
+    let st_label = fleetview.domain.server_status_label(s.status)
+    let st_shape = if s.status == "online" { "circle" } else if s.status == "warning" { "square" } else { "triangle" }
+    b.open("span", [("class", "s-status-shape"), ("title", st_label.clone())])
+    shape_icon(mut b, st_shape, "s-shape-ic")
+    b.close("span")
+    b.elem("span", [("class", "sr-only")], st_label)
+    b.elem("span", [("class", "s-name"), ("title", "${s.name} · ${s.role}")], s.name)
+    b.elem("span", [("class", "s-pri")], s.priority)
+    b.close("a")
+}
+
+priv fn s_bucket(mut b: http.HtmlBuf, label: str, prefix: str, members: Vec<fleetview.domain.Server>, active_server: str, open_default: bool, f: fleetview.domain.Filter) {
+    if open_default {
+        b.open("details", [("class", "s-group"), ("open", "open")])
+    } else {
+        b.open("details", [("class", "s-group")])
+    }
+    b.open("summary", [("class", "s-group-head")])
+    b.open("span", [("class", "s-group-chev"), ("aria-hidden", "true")])
+    b.open("svg", [("viewBox", "0 0 10 10"), ("fill", "none"), ("stroke", "currentColor"), ("stroke-width", "1.6"), ("stroke-linecap", "round"), ("stroke-linejoin", "round"), ("aria-hidden", "true")])
+    b.open("path", [("d", "M2 3.5 5 6.5 8 3.5")])
+    b.close("path")
+    b.close("svg")
+    b.close("span")
+    b.open("span", [("class", "s-group-name"), ("title", label.clone())])
+    if prefix.len() > 0 { b.text(prefix) }
+    b.text(label)
+    b.close("span")
+    b.elem("span", [("class", "s-group-n")], "${members.len()}")
+    b.close("summary")
+    b.open("div", [("class", "s-group-list")])
+    for srv in members {
+        server_group_row(mut b, srv, active_server, f)
+    }
+    b.close("div")
+    b.close("details")
+}
+
+priv fn has_member(members: Vec<fleetview.domain.Server>, id: str) -> bool {
+    for s in members {
+        if s.id == id { return true }
+    }
+    false
+}
+
+/// Public entry point called by the page shell (`layout.blood`).
+pub fn render_sidebar(
+    mut b: http.HtmlBuf,
+    fleet: fleetview.domain.Fleet,
+    alerts_total: u64,
+    active_nav: str,
+    active_server: str,
+    f: fleetview.domain.Filter,
+    path: str,
+    has_custom: bool,
+) {
+    b.open("aside", [("class", "sidebar"), ("aria-label", "Sidebar")])
+    // Fleet lockup: Focus Trace mark (observation brackets + signal trace) + Anton wordmark
+    b.open("a", [("class", "brand-block"), ("href", sticky_href("/overview", f))])
+    b.open("svg", [("class", "brand-mark"), ("viewBox", "0 0 32 32"), ("fill", "none"), ("stroke", "currentColor"), ("stroke-width", "2.5"), ("stroke-linecap", "square"), ("stroke-linejoin", "miter"), ("aria-hidden", "true")])
+    b.open("path", [("d", "M3 10 V3 H10 M22 3 H29 V10 M3 22 V29 H10 M22 29 H29 V22")])
+    b.close("path")
+    b.open("polyline", [("points", "7,16.5 11.5,16.5 13.8,10.5 16.6,22 19,13 20.8,16.5 25,16.5")])
+    b.close("polyline")
+    b.close("svg")
+    b.elem("span", [("class", "brand-word")], "FLEET")
+    b.close("a")
+
+    b.open("nav", [("class", "side-nav"), ("aria-label", "Views and servers")])
+    b.open("div", [("class", "nav-main")])
+    nav_item(mut b, sticky_href("/overview", f), "grid", "Overview", active_nav == "overview", 0, false, false)
+    nav_item(mut b, sticky_href("/servers", f), "server", "Servers", active_nav == "servers", fleet.servers.len(), false, true)
+    let group_count = fleetview.domain.collect_server_groups(fleet.servers).len()
+    nav_item(mut b, sticky_href("/groups", f), "folder", "Groups", active_nav == "groups", group_count, false, true)
+    nav_item(mut b, sticky_href("/services", f), "layers", "Services", active_nav == "services", fleet.services.len(), false, true)
+    nav_item(mut b, sticky_href("/disks", f), "disk", "Disks", active_nav == "disks", fleet.disks.len(), false, true)
+    nav_item(mut b, sticky_href("/alerts", f), "bell", "Alerts", active_nav == "alerts", alerts_total, true, true)
+    b.close("div")
+
+    b.open("section", [("class", "s-browser"), ("aria-label", "Servers browser")])
+
+    b.open("div", [("class", "mini-switch s-mode-switch"), ("role", "group"), ("aria-label", "Group sidebar servers by")])
+    let modes: Vec<(str, str)> = [("group", "Group"), ("priority", "Priority"), ("tag", "Tags")]
+    for m in modes {
+        let on = f.group == m.0
+        let mf = f.clone()
+        mf.group = m.0.clone()
+        let attrs: Vec<(str, str)> = if on {
+            [("href", filter_url(path, mf)), ("class", "is-on"), ("aria-current", "true")]
+        } else {
+            [("href", filter_url(path, mf))]
+        }
+        b.open("a", attrs)
+        b.text(m.1)
+        b.close("a")
+    }
+    b.close("div")
+
+    b.open("div", [("class", "s-groups")])
+    let auto_opened: u64 = 0
+    if f.group == "priority" {
+        for p in fleetview.domain.PRIORITIES {
+            let members: Vec<fleetview.domain.Server> = []
+            for srv in fleet.servers {
+                if srv.priority == p { members.push(srv.clone()) }
+            }
+            if members.len() == 0 { continue }
+            let open_this = has_member(members, active_server) || (active_server.len() == 0 && auto_opened == 0)
+            if open_this { auto_opened += 1 }
+            s_bucket(mut b, "${p} · ${fleetview.domain.priority_name(p)}", "", members, active_server, open_this, f)
+        }
+    } else if f.group == "tag" {
+        for tc in fleetview.domain.collect_tags(fleet.servers) {
+            let members: Vec<fleetview.domain.Server> = []
+            for srv in fleet.servers {
+                if fleetview.domain.has_tag(srv.tags, tc.tag) { members.push(srv.clone()) }
+            }
+            let open_this = has_member(members, active_server) || (active_server.len() == 0 && auto_opened == 0)
+            if open_this { auto_opened += 1 }
+            s_bucket(mut b, tc.tag, "#", members, active_server, open_this, f)
+        }
+    } else {
+        for gc in fleetview.domain.collect_server_groups(fleet.servers) {
+            let members: Vec<fleetview.domain.Server> = []
+            for srv in fleet.servers {
+                if fleetview.domain.main_tag(srv) == gc.name { members.push(srv.clone()) }
+            }
+            let open_this = has_member(members, active_server) || (active_server.len() == 0 && auto_opened == 0)
+            if open_this { auto_opened += 1 }
+            s_bucket(mut b, gc.name, "", members, active_server, open_this, f)
+        }
+    }
+    b.close("div")
+    b.close("section")
+    b.close("nav")
+
+    b.open("div", [("class", "sidebar-foot")])
+    let ds_attrs: Vec<(str, str)> = if active_nav == "design" {
+        [("class", "s-ds-link is-on"), ("href", sticky_href("/design", f)), ("aria-current", "page")]
+    } else {
+        [("class", "s-ds-link"), ("href", sticky_href("/design", f))]
+    }
+    b.open("a", ds_attrs)
+    icon(mut b, "palette", "icon")
+    b.elem("span", [], "Design system")
+    b.close("a")
+    b.open("div", [("class", "feed-row")])
+    b.open("span", [("class", "feed-left")])
+    b.open("span", [("class", if has_custom { "s-dot warn" } else { "s-dot muted" }), ("aria-hidden", "true")])
+    b.close("span")
+    b.elem("span", [], if has_custom { "Custom edits" } else { "Sample data" })
+    b.close("span")
+    // Only offer Reset when there are custom edits to reset.
+    if has_custom {
+        b.open("form", [("method", "post"), ("action", "/reset")])
+        hidden_input(mut b, "return", return_url(path, f))
+        b.open("button", [("type", "submit"), ("class", "s-reset"), ("id", "reset-demo"), ("title", "Reset custom priority and tag edits")])
+        icon(mut b, "reset", "icon")
+        b.text("Reset")
+        b.close("button")
+        b.close("form")
+    }
+    b.close("div")
+    b.close("div")
+
+    b.close("aside")
+}

@@ -1,0 +1,15 @@
+/// Build-time entry that writes external theme CSS generated from `ui.tokens`.
+/// Run from `prototype/` with: `blood run fleetview.tools.main`
+namespace fleetview.tools
+
+pub fn main() -> u8 needs { std.sys.Fs } {
+    let ok = try {
+        for id in fleetview.ui.theme_choices() {
+            std.sys.write_text("static/themes/${id}.css", fleetview.ui.theme_css(id))?
+        }
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if ok { 0 } else { 1 }
+}

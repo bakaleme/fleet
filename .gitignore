@@ -1,0 +1,28 @@
+# Build artifacts and caches
+.blood/
+prototype/.blood/
+fleetview
+prototype/fleetview
+
+# Local runtime state and operator overrides (never commit)
+data/
+local-overrides.toml
+*.bak
+
+# Secrets
+.env
+*.pem
+*.key
+
+# Editor / OS / local temp files (never commit)
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.out
+
+# GitHub Pages static site in docs/ is intentionally committed
+!docs/
+
+# Markdown documentation files are kept locally, not tracked in the GitHub repo
+*.md

@@ -1,0 +1,54 @@
+# server-groups.toml — curated server groups and selected monitoring scope
+# Human/Git-owned. Fleetview reads and validates this file but NEVER writes to it.
+# Schema and semantics: ../ARCHITECTURE.md (Section 3).
+
+version = 1
+
+[scope]
+# Refuse policies that select more than this many hosts (guards against overly broad patterns).
+max_selected_hosts = 200
+# Global exclusions always win over every group selector below.
+excluded_hosts = []
+excluded_patterns = []
+
+[validation]
+# true: reject groups whose memberships overlap; false: resolve overlap by lowest `order` and warn.
+strict_overlap = false
+# true: fail validation if a host explicitly listed in `hosts` is absent from Nagios inventory.
+fail_on_missing_explicit_hosts = false
+
+[[group]]
+name = "core-domain"
+label = "Core Domain Services"
+description = "Domain controllers, DNS and identity services"
+enabled = true
+order = 10
+hosts = ["WIN-DC01"]
+host_groups = ["domain-controllers"]
+name_patterns = []
+exclude_hosts = []
+exclude_patterns = []
+
+[[group]]
+name = "sql-prod"
+label = "Production Database Servers"
+description = "Production database hosts"
+enabled = true
+order = 20
+hosts = ["WIN-SQL01"]
+host_groups = []
+name_patterns = ["(?i)^WIN-SQL-PRD-"]
+exclude_hosts = []
+exclude_patterns = []
+
+[[group]]
+name = "file-prod"
+label = "Production File Servers"
+description = "Production file shares and DFS roots"
+enabled = true
+order = 30
+hosts = ["WIN-FS01"]
+host_groups = []
+name_patterns = []
+exclude_hosts = []
+exclude_patterns = []

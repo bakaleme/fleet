@@ -1,0 +1,80 @@
+# priority-tags.toml — curated priority and tag policy for server groups and items
+# Human/Git-owned. Fleetview reads and validates this file but NEVER writes to it.
+# Browser edits (when enabled below) go to local-overrides.toml in the runtime data directory.
+# Schema and precedence: ../ARCHITECTURE.md (Section 4).
+
+version = 1
+
+[defaults]
+# P1 = Critical, P2 = Medium, P3 = Low, P4 = Unknown
+priority = "P4"
+disk_warning_pct = 85
+disk_critical_pct = 92
+
+[ui]
+# "local_override": browser priority/tag edits are allowed (saved to local-overrides.toml and outrank file policy for that item).
+# "policy_only":    GitOps mode — browser controls are read-only and local priority/tag overrides are ignored (not deleted).
+mode = "local_override"
+show_provenance = true
+
+[tag_aliases]
+# Optional clean tag labels for imported Nagios host group names.
+"domain-controllers" = "Identity"
+
+[[group_policy]]
+group = "core-domain"
+priority = "P1"
+service_priority = "P2"
+disk_priority = "P2"
+tags = ["Core"]
+import_host_groups = true
+
+[[group_policy]]
+group = "sql-prod"
+priority = "P1"
+service_priority = "P2"
+disk_priority = "P1"
+tags = ["Production", "Database"]
+import_host_groups = false
+
+[[group_policy]]
+group = "file-prod"
+priority = "P2"
+service_priority = "P2"
+disk_priority = "P1"
+tags = ["Production", "Storage"]
+import_host_groups = false
+
+# First matching rule with `priority` wins for priority.
+# `groups` (optional) restricts a rule to servers whose primary group is in that list.
+# Tags: `add_tags` and `remove_tags` apply from ALL matching rules (a rule may set tags without setting priority).
+
+[[server_rule]]
+groups = ["core-domain"]
+hosts = ["WIN-DC01"]
+priority = "P1"
+add_tags = ["Tier-0"]
+remove_tags = []
+
+[[service_rule]]
+pattern = "(?i)^(NTDS|DNS|KDC|Active Directory.*|DNS Server.*)$"
+groups = []
+priority = "P1"
+
+[[service_rule]]
+pattern = "(?i)^SQL Server.*$"
+groups = ["sql-prod"]
+priority = "P1"
+
+[[service_rule]]
+pattern = "(?i)(spooler|print|backup.*agent)"
+groups = []
+priority = "P3"
+
+[[disk_rule]]
+pattern = "^C$"
+groups = []
+priority = "P2"
+# Optional threshold override: set BOTH warning_pct and critical_pct together to override defaults/group thresholds for this drive class.
+# warning_pct = 85
+# critical_pct = 92

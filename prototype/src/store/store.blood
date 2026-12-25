@@ -1,0 +1,134 @@
+/// Mutable fleet state behind a typed Blood service.
+///
+/// The domain model (`fleetview.domain`) is pure. `FleetStore` wraps a `StoreState`
+/// in a `std.sync.Shared<Mutex<...>>` and exposes just the mutations the UI needs.
+/// Mutations are idempotent: re-setting an identical priority or removing an
+/// absent tag never flips `custom` or claims a change.
+namespace fleetview.store
+
+pub struct StoreState {
+    pub fleet: fleetview.domain.Fleet
+    pub custom: bool
+}
+
+service FleetStore {
+    fn snapshot() -> fleetview.domain.Fleet
+    fn is_custom() -> bool
+    fn set_priority(kind: str, id: str, priority: str) -> bool
+    fn add_tag(server_id: str, tag: str) -> str
+    fn set_main_tag(server_id: str, raw_tag: str) -> str
+    fn remove_tag(server_id: str, tag: str) -> bool
+    fn reset() -> ()
+}
+
+layer FleetStore.InMemory: FleetStore {
+    let state: std.sync.Shared<Mutex<StoreState>> =
+        std.sync.Shared.new_mutex<StoreState>(StoreState {
+            fleet: fleetview.domain.sample_fleet(),
+            custom: false,
+        })
+
+    fn snapshot() -> fleetview.domain.Fleet {
+        std.sync.Shared.with_mutex(state, { st => st.fleet.clone() })
+    }
+
+    fn is_custom() -> bool {
+        std.sync.Shared.with_mutex(state, { st => st.custom })
+    }
+
+    fn set_priority(kind: str, id: str, priority: str) -> bool {
+        if !fleetview.domain.valid_priority(priority) { return false }
+        std.sync.Shared.with_mutex(state, { mut st =>
+            let found = false
+            let changed = false
+            if kind == "servers" {
+                for i in 0..st.fleet.servers.len() {
+                    if st.fleet.servers[i].id == id {
+                        found = true
+                        if st.fleet.servers[i].priority != priority {
+                            st.fleet.servers[i].priority = priority.clone()
+                            changed = true
+                        }
+                    }
+                }
+            } else if kind == "services" {
+                for i in 0..st.fleet.services.len() {
+                    if st.fleet.services[i].id == id {
+                        found = true
+                        if st.fleet.services[i].priority != priority {
+                            st.fleet.services[i].priority = priority.clone()
+                            changed = true
+                        }
+                    }
+                }
+            } else if kind == "disks" {
+                for i in 0..st.fleet.disks.len() {
+                    if st.fleet.disks[i].id == id {
+                        found = true
+                        if st.fleet.disks[i].priority != priority {
+                            st.fleet.disks[i].priority = priority.clone()
+                            changed = true
+                        }
+                    }
+                }
+            }
+            if changed { st.custom = true }
+            found
+        })
+    }
+
+    fn add_tag(server_id: str, raw_tag: str) -> str {
+        std.sync.Shared.with_mutex(state, { mut st =>
+            for i in 0..st.fleet.servers.len() {
+                if st.fleet.servers[i].id == server_id {
+                    let outcome = fleetview.domain.add_tag_to_list(st.fleet.servers, st.fleet.servers[i].tags, raw_tag)
+                    if outcome.code == "tag_added" {
+                        st.fleet.servers[i].tags = outcome.tags
+                        st.custom = true
+                    }
+                    return outcome.code
+                }
+            }
+            "not_found"
+        })
+    }
+
+    fn set_main_tag(server_id: str, raw_tag: str) -> str {
+        std.sync.Shared.with_mutex(state, { mut st =>
+            for i in 0..st.fleet.servers.len() {
+                if st.fleet.servers[i].id == server_id {
+                    let outcome = fleetview.domain.set_main_tag_outcome(st.fleet.servers, st.fleet.servers[i].tags, raw_tag)
+                    let code = outcome.code.clone()
+                    if code == "main_set" || code == "main_added" {
+                        st.fleet.servers[i].tags = outcome.tags
+                        st.custom = true
+                    }
+                    return code
+                }
+            }
+            "not_found"
+        })
+    }
+
+    fn remove_tag(server_id: str, raw_tag: str) -> bool {
+        std.sync.Shared.with_mutex(state, { mut st =>
+            for i in 0..st.fleet.servers.len() {
+                if st.fleet.servers[i].id == server_id {
+                    if !fleetview.domain.has_tag(st.fleet.servers[i].tags, raw_tag) { return false }
+                    st.fleet.servers[i].tags = fleetview.domain.remove_tag_from_list(st.fleet.servers[i].tags, raw_tag)
+                    st.custom = true
+                    return true
+                }
+            }
+            false
+        })
+    }
+
+    fn reset() -> () {
+        std.sync.Shared.with_mutex(state, { mut st =>
+            st.fleet = fleetview.domain.sample_fleet()
+            st.custom = false
+            ()
+        })
+    }
+}

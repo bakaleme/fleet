@@ -1,0 +1,265 @@
+/// Fleetview web themes built on Blood's first-party `ui.tokens.ThemeSpec` battery.
+///
+/// Each palette starts from a `ui.tokens.ThemeSpec` preset (`dark()`, `light()`,
+/// `high_contrast_dark()`), customizes its 5 surface tones and 8 semantic inks,
+/// and reads them back through `tone_rgb`/`ink_rgb` (`0xRRGGBB`) into an external
+/// CSS custom-property file in `static/themes/`. Keeping theme CSS in external
+/// files keeps CSP `style-src 'self'` intact (zero inline styles, zero `<style>`).
+namespace fleetview.ui
+
+/// Allowlist normalization for the `?theme=` query parameter. Default theme is
+/// `""` so canonical URLs stay clean (like `group=group`); only the two non-default
+/// theme IDs are ever emitted from user input.
+pub fn normalize_theme(id: str) -> str {
+    if id == "crimson-light" { "crimson-light" }
+    else if id == "high-contrast" { "high-contrast" }
+    else { "" }
+}
+
+priv fn canonical_id(id: str) -> str {
+    if id == "crimson-light" { "crimson-light" }
+    else if id == "high-contrast" { "high-contrast" }
+    else { "crimson-dark" }
+}
+
+/// Canonical file IDs for all three themes (used by switcher, generator and tests).
+pub fn theme_choices() -> Vec<str> {
+    ["crimson-dark", "crimson-light", "high-contrast"]
+}
+
+pub fn theme_label(id: str) -> str {
+    let c = canonical_id(id)
+    if c == "crimson-light" { "Paper Light" }
+    else if c == "high-contrast" { "High Contrast" }
+    else { "Crimson Dark" }
+}
+
+pub fn theme_scheme(id: str) -> str {
+    if canonical_id(id) == "crimson-light" { "light" } else { "dark" }
+}
+
+pub fn theme_css_href(id: str) -> str {
+    "/static/themes/${canonical_id(id)}.css"
+}
+
+/// Palette built on `ui.tokens.ThemeSpec`: tones are surfaces (Sunken, Base,
+/// Raised, Overlay, Selected) and inks are semantic text colors (`Accent` holds
+/// the theme's crimson text ink). WCAG AA checks live in `theme_tests.blood` via
+/// `ui.tokens.meets_aa` and `ui.tokens.contrast_ratio`.
+pub fn theme_spec(id: str) -> ui.tokens.ThemeSpec {
+    let c = canonical_id(id)
+    if c == "crimson-light" {
+        return ui.tokens.ThemeSpec.light()
+            .with_tone(ui.tokens.Tone.Sunken, 0xf1efea)
+            .with_tone(ui.tokens.Tone.Base, 0xf8f7f4)
+            .with_tone(ui.tokens.Tone.Raised, 0xffffff)
+            .with_tone(ui.tokens.Tone.Overlay, 0xffffff)
+            .with_tone(ui.tokens.Tone.Selected, 0xeae7df)
+            .with_ink(ui.tokens.Ink.Text, 0x1c1b19)
+            .with_ink(ui.tokens.Ink.Quiet, 0x52504b)
+            .with_ink(ui.tokens.Ink.Faint, 0x605d56)
+            .with_ink(ui.tokens.Ink.Link, 0x1d4ed8)
+            .with_ink(ui.tokens.Ink.Ok, 0x166534)
+            .with_ink(ui.tokens.Ink.Warn, 0x92400e)
+            .with_ink(ui.tokens.Ink.Danger, 0xb91c1c)
+            .with_accent(0xb91c1c)
+            .with_focus(0xdc2626)
+            .with_border(0x1c1b19, 0.14)
+    } else if c == "high-contrast" {
+        return ui.tokens.ThemeSpec.high_contrast_dark()
+            .with_tone(ui.tokens.Tone.Sunken, 0x000000)
+            .with_tone(ui.tokens.Tone.Base, 0x050505)
+            .with_tone(ui.tokens.Tone.Raised, 0x0d0d0d)
+            .with_tone(ui.tokens.Tone.Overlay, 0x141414)
+            .with_tone(ui.tokens.Tone.Selected, 0x242424)
+            .with_ink(ui.tokens.Ink.Text, 0xffffff)
+            .with_ink(ui.tokens.Ink.Quiet, 0xe5e5e5)
+            .with_ink(ui.tokens.Ink.Faint, 0xc4c4c4)
+            .with_ink(ui.tokens.Ink.Link, 0x7dd3fc)
+            .with_ink(ui.tokens.Ink.Ok, 0x4ade80)
+            .with_ink(ui.tokens.Ink.Warn, 0xfbd338)
+            .with_ink(ui.tokens.Ink.Danger, 0xff6b6b)
+            .with_accent(0xff6b6b)
+            .with_focus(0xffffff)
+            .with_border(0xffffff, 0.32)
+    }
+    ui.tokens.ThemeSpec.dark()
+        .with_tone(ui.tokens.Tone.Sunken, 0x090909)
+        .with_tone(ui.tokens.Tone.Base, 0x0a0a0a)
+        .with_tone(ui.tokens.Tone.Raised, 0x0c0c0c)
+        .with_tone(ui.tokens.Tone.Overlay, 0x141414)
+        .with_tone(ui.tokens.Tone.Selected, 0x191919)
+        .with_ink(ui.tokens.Ink.Text, 0xffffff)
+        .with_ink(ui.tokens.Ink.Quiet, 0xa2a2a2)
+        .with_ink(ui.tokens.Ink.Faint, 0x898989)
+        .with_ink(ui.tokens.Ink.Link, 0xff4258)
+        .with_ink(ui.tokens.Ink.Ok, 0xffffff)
+        .with_ink(ui.tokens.Ink.Warn, 0xe6e6e6)
+        .with_ink(ui.tokens.Ink.Danger, 0xff4258)
+        .with_accent(0xff4258)
+        .with_focus(0xff4258)
+        .with_border(0xffffff, 0.12)
+}
+
+priv fn hex_digit(d: u32) -> str {
+    if d == 0 { "0" } else if d == 1 { "1" } else if d == 2 { "2" } else if d == 3 { "3" }
+    else if d == 4 { "4" } else if d == 5 { "5" } else if d == 6 { "6" } else if d == 7 { "7" }
+    else if d == 8 { "8" } else if d == 9 { "9" } else if d == 10 { "a" } else if d == 11 { "b" }
+    else if d == 12 { "c" } else if d == 13 { "d" } else if d == 14 { "e" } else { "f" }
+}
+
+priv fn hex_byte(v: u32) -> str {
+    "${hex_digit((v / 16) % 16)}${hex_digit(v % 16)}"
+}
+
+priv fn hex_u32(rgb: u32) -> str {
+    let r: u32 = rgb / 65536
+    let g: u32 = (rgb / 256) % 256
+    let b: u32 = rgb % 256
+    "#${hex_byte(r)}${hex_byte(g)}${hex_byte(b)}"
+}
+
+/// `theme-color` meta value (browser chrome tint) read from `ThemeSpec` Base tone.
+pub fn theme_meta_color(id: str) -> str {
+    let spec = theme_spec(id)
+    hex_u32(spec.tone_rgb(ui.tokens.Tone.Base))
+}
+
+/// Theme-specific non-ThemeSpec tokens (hairlines, severity fills, tints, shadows).
+priv fn theme_extras(canon: str) -> str {
+    if canon == "crimson-light" {
+        return """
+  --secondary: #eeece6;
+  --secondary-hover: #e4e1d8;
+  --muted: #eeece6;
+  --surface-recessed: rgba(20, 18, 12, 0.04);
+  --border: #dfdbd2;
+  --border-subtle: #ebe8e1;
+  --border-raised: rgba(20, 18, 12, 0.06);
+  --popup-edge: #d8d4ca;
+  --control-edge: #857f73;
+  --control-edge-hover: #6b665c;
+  --ring: #dc2626;
+  --fg-soft: #34322e;
+  --fg-faint: #605d56;
+  --crimson: #dc2626;
+  --crimson-a4: color-mix(in oklab, #dc2626 24%, transparent);
+  --sev-ok: #16a34a;
+  --sev-warn: #d97706;
+  --sev-info: #2563eb;
+  --sev-info-ink: #1d4ed8;
+  --chart-2: #2563eb;
+  --brand-title-ink: #1c1b19;
+  --kpi-ink: #141311;
+  --pri-stamp-fg: #ffffff;
+  --pri-stamp-fill: #dc2626;
+  --pri-stamp-dark-fg: #3f3c36;
+  --pri-stamp-dark-fill: #e4e0d6;
+  --meter-track: rgba(20, 18, 12, 0.10);
+  --btn-primary-hover: #b91c1c;
+  --scrollbar-thumb: color-mix(in oklab, var(--fg) 20%, transparent);
+  --scrollbar-thumb-hover: color-mix(in oklab, var(--fg) 32%, transparent);
+  --shadow-raised: 0 1px 2px rgba(20, 18, 12, 0.06);
+  --shadow-control: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --shadow-control-hi: 0 1px 2px rgba(20, 18, 12, 0.05);
+  --shadow-popup: 0 12px 28px -6px rgba(20, 18, 12, 0.16), 0 4px 10px -4px rgba(20, 18, 12, 0.08);
+"""
+    } else if canon == "high-contrast" {
+        return """
+  --secondary: #1c1c1c;
+  --secondary-hover: #2a2a2a;
+  --muted: #1c1c1c;
+  --surface-recessed: rgba(255, 255, 255, 0.08);
+  --border: #525252;
+  --border-subtle: #2e2e2e;
+  --border-raised: rgba(255, 255, 255, 0.22);
+  --popup-edge: #8a8a8a;
+  --control-edge: #a3a3a3;
+  --control-edge-hover: #ffffff;
+  --ring: #ffffff;
+  --fg-soft: #f5f5f5;
+  --fg-faint: #c4c4c4;
+  --crimson: #dc2626;
+  --crimson-a4: color-mix(in oklab, #dc2626 55%, transparent);
+  --sev-ok: #4ade80;
+  --sev-warn: #fbd338;
+  --sev-info: #38bdf8;
+  --sev-info-ink: #38bdf8;
+  --chart-2: #38bdf8;
+  --brand-title-ink: #ffffff;
+  --kpi-ink: #ffffff;
+  --pri-stamp-fg: #ffffff;
+  --pri-stamp-fill: #dc2626;
+  --pri-stamp-dark-fg: #ffffff;
+  --pri-stamp-dark-fill: #2b2b2b;
+  --meter-track: rgba(255, 255, 255, 0.18);
+  --btn-primary-hover: #b91c1c;
+  --scrollbar-thumb: #6b6b6b;
+  --scrollbar-thumb-hover: #a3a3a3;
+  --shadow-raised: none;
+  --shadow-control: none;
+  --shadow-control-hi: none;
+  --shadow-popup: 0 12px 28px rgba(0, 0, 0, 0.85);
+"""
+    }
+    """
+  --secondary: #141414;
+  --secondary-hover: #191919;
+  --muted: #191919;
+  --surface-recessed: #0a0a0a;
+  --border: #242428;
+  --border-subtle: #1a1a1a;
+  --border-raised: rgba(255, 255, 255, 0.10);
+  --popup-edge: #242428;
+  --control-edge: #6e6e6e;
+  --control-edge-hover: #8a8a8a;
+  --ring: #ff4258;
+  --fg-soft: #e6e6e6;
+  --fg-faint: #898989;
+  --crimson: #dc1f3a;
+  --crimson-a4: color-mix(in oklab, #dc1f3a 42%, transparent);
+  --sev-ok: #ffffff;
+  --sev-warn: #8a8a8a;
+  --sev-info: #a2a2a2;
+  --sev-info-ink: #a2a2a2;
+  --chart-2: #e6e6e6;
+  --brand-title-ink: #ffffff;
+  --kpi-ink: #fff3ec;
+  --pri-stamp-fg: #ffffff;
+  --pri-stamp-fill: #dc1f3a;
+  --pri-stamp-dark-fg: #efe9e2;
+  --pri-stamp-dark-fill: #35322e;
+  --meter-track: #1a1a1a;
+  --btn-primary-hover: #b8162e;
+  --scrollbar-thumb: color-mix(in oklab, var(--fg) 18%, transparent);
+  --scrollbar-thumb-hover: color-mix(in oklab, var(--fg) 32%, transparent);
+  --shadow-raised: none;
+  --shadow-control: none;
+  --shadow-control-hi: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --shadow-popup: 0 10px 24px -4px rgba(0, 0, 0, 0.50), 0 4px 8px -4px rgba(0, 0, 0, 0.35);
+"""
+}
+
+/// Complete external stylesheet for `id`, generated deterministically from `ui.tokens`.
+pub fn theme_css(id: str) -> str {
+    let canon = canonical_id(id)
+    let spec = theme_spec(canon)
+    let scheme = theme_scheme(canon)
+    let out = "/* Generated by Blood `fleetview.ui.theme_css` from `ui.tokens.ThemeSpec` — do not hand-edit. */\n:root {\n"
+    out.push("  color-scheme: ${scheme};\n")
+    out.push("  --sidebar: ${hex_u32(spec.tone_rgb(ui.tokens.Tone.Sunken))};\n")
+    out.push("  --bg: ${hex_u32(spec.tone_rgb(ui.tokens.Tone.Base))};\n")
+    out.push("  --card: ${hex_u32(spec.tone_rgb(ui.tokens.Tone.Raised))};\n")
+    out.push("  --surface-sunken: ${hex_u32(spec.tone_rgb(ui.tokens.Tone.Selected))};\n")
+    out.push("  --fg: ${hex_u32(spec.ink_rgb(ui.tokens.Ink.Text))};\n")
+    out.push("  --muted-fg: ${hex_u32(spec.ink_rgb(ui.tokens.Ink.Quiet))};\n")
+    out.push("  --fg-subtle: ${hex_u32(spec.ink_rgb(ui.tokens.Ink.Faint))};\n")
+    out.push("  --crimson-ink: ${hex_u32(spec.ink_rgb(ui.tokens.Ink.Accent))};\n")
+    out.push("  --link-ink: ${hex_u32(spec.ink_rgb(ui.tokens.Ink.Link))};\n")
+    out.push("  --sev-ok-ink: ${hex_u32(spec.ink_rgb(ui.tokens.Ink.Ok))};\n")
+    out.push("  --sev-warn-ink: ${hex_u32(spec.ink_rgb(ui.tokens.Ink.Warn))};\n")
+    out.push("  --sev-crit-ink: ${hex_u32(spec.ink_rgb(ui.tokens.Ink.Danger))};\n")
+    out.push(theme_extras(canon))
+    out.push("}\n")
+    out
+}

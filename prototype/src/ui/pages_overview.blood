@@ -1,0 +1,413 @@
+/// Operator-first Overview dashboard: an 8-metric crimson MiniBars StatRail,
+/// triage band (servers needing attention + active alerts), root-cause band
+/// (stopped/paused services + disks running low), group health and telemetry charts.
+namespace fleetview.ui
+
+pub fn page_head(mut b: http.HtmlBuf, title: str, subtitle: str, action_label: str, action_href: str) {
+    b.open("div", [("class", "page-head")])
+    b.open("div", [("class", "page-head-text")])
+    b.elem("h1", [], title)
+    b.elem("p", [("class", "page-sub")], subtitle)
+    b.close("div")
+    if action_label.len() > 0 {
+        b.open("div", [("class", "page-actions")])
+        b.open("a", [("class", "btn btn-outline"), ("href", action_href.clone())])
+        b.text(action_label)
+        b.close("a")
+        b.close("div")
+    }
+    b.close("div")
+}
+
+/// StatRail tile with Blood crimson `MiniBars`, clear trend delta and subline:
+priv struct KpiTileSpec {
+    label: str
+    value: str
+    denom: str
+    is_pct: bool
+    sub: str
+    sub_tip: str
+    href: str
+    series: Vec<u64>
+    delta: fleetview.domain.TrendDelta
+    bar_tip: str
+}
+
+priv fn kpi_tile(mut b: http.HtmlBuf, spec: KpiTileSpec) {
+    b.open("a", [("class", "kpi-tile"), ("href", spec.href.clone())])
+    b.open("div", [("class", "kpi-top")])
+    b.elem("span", [("class", "kpi-eyebrow")], spec.label)
+    trend_badge(mut b, spec.delta)
+    b.close("div")
+
+    b.open("div", [("class", "kpi-mid")])
+    b.open("div", [("class", "kpi-val")])
+    if spec.is_pct {
+        b.elem("span", [], "${spec.value}%")
+    } else {
+        b.elem("span", [], spec.value)
+        if spec.denom.len() > 0 { b.elem("span", [("class", "denom")], spec.denom.clone()) }
+    }
+    b.close("div")
+    mini_bars(mut b, SparkSpec { values: spec.series.clone(), max_val: 0, tip: spec.bar_tip.clone() })
+    b.close("div")
+
+    b.elem("span", [("class", "kpi-sub"), ("title", spec.sub_tip.clone())], spec.sub)
+    b.close("a")
+}
+
+pub fn chart_card(mut b: http.HtmlBuf, label: str, value: u64, unit: str, caption: str, series_label: str, legend_cls: str, values: Vec<u64>, tone: str, offline: bool, gid: str) {
+    b.open("section", [("class", "card")])
+    b.open("div", [("class", "chart-head-top")])
+    b.open("div", [("class", "stat-figure-block")])
+    b.open("span", [("class", "stat-figure-label")])
+    icon(mut b, "activity", "icon label-ic")
+    b.text(label)
+    b.close("span")
+    if offline {
+        b.elem("div", [("class", "stat-figure-value is-stale")], "—")
+    } else {
+        b.open("div", [("class", "stat-figure-value")])
+        b.text("${value}")
+        b.elem("span", [("class", "unit")], unit)
+        b.close("div")
+    }
+    b.elem("span", [("class", "stat-figure-caption")], caption)
+    b.close("div")
+    if series_label.len() > 0 {
+        b.open("div", [("class", if offline { "legend is-stale" } else { "legend" })])
+        b.open("span", [])
+        b.open("i", [("class", legend_cls.clone())])
+        b.close("i")
+        b.text(series_label)
+        b.close("span")
+        b.close("div")
+    }
+    b.close("div")
+    let aria_text = if offline { "${label} unavailable — server offline" } else { "${label}, currently ${value} percent" }
+    area_chart(mut b, values, tone, fleetview.domain.RESOURCE_CRITICAL, aria_text, offline, gid)
+    b.close("section")
+}
+
+priv fn max_u64(a: u64, b: u64) -> u64 {
+    if a > b { a } else { b }
+}
+
+/// Group health as issue-only concentration meters (scales from 1 to 10,000+
+/// servers per group without per-server dots). No green: offline/degraded slices
+/// sit on a quiet grey track; healthy groups read "All online" in muted grey.
+/// Top 8 problem-first groups shown, with a link to browse all groups.
+priv fn group_health_strip(mut b: http.HtmlBuf, fleet: fleetview.domain.Fleet) {
+    let groups = fleetview.domain.group_health_list(fleet)
+    let total_groups = groups.len()
+    let shown = if total_groups < 8 { total_groups } else { 8u64 }
+    let with_issues: u64 = 0
+    for g in groups {
+        if g.offline + g.warn > 0 { with_issues += 1 }
+    }
+
+    b.open("section", [("class", "panel ov-group-strip")])
+    b.open("div", [("class", "panel-head")])
+    b.open("div", [("class", "panel-title-group")])
+    b.elem("h2", [("class", "panel-title")], "Group health")
+    b.elem("span", [("class", "panel-sub-inline")], "Issues by group · problem groups first")
+    b.close("div")
+    b.open("a", [("class", "link-btn"), ("href", "/groups")])
+    b.text("All groups →")
+    b.close("a")
+    b.close("div")
+
+    b.open("div", [("class", "group-health-grid")])
+    for i in 0..shown {
+        let gh = groups[i]
+        let gh_href = build_href("/servers", [("sgroup", gh.name.clone())])
+        let affected = gh.offline + gh.warn
+        let title_tip = "${gh.name}: ${gh.offline} offline, ${gh.warn} degraded, ${gh.online} online of ${gh.total}"
+        b.open("a", [("class", "gh-card"), ("href", gh_href), ("title", title_tip.clone())])
+        b.open("div", [("class", "gh-top")])
+        b.elem("span", [("class", "gh-name")], gh.name)
+        if gh.offline > 0 {
+            status_label(mut b, "${gh.offline} offline", "crit", true)
+        } else if gh.warn > 0 {
+            status_label(mut b, "${gh.warn} degraded", "warn", true)
+        } else {
+            b.open("span", [("class", "status-label all-online-tag")])
+            shape_icon(mut b, "circle", "shape-ic")
+            b.elem("span", [], "All online")
+            b.close("span")
+        }
+        b.close("div")
+
+        b.open("div", [("class", "gh-meter-row")])
+        b.open("span", [("class", "gh-meter"), ("title", title_tip)])
+        b.open("span", [("class", "bar-track gh-bar-track"), ("aria-hidden", "true")])
+        if gh.total > 0 && affected == 0 {
+            b.open("span", [("class", "gh-seg ok bw-p100")])
+            b.close("span")
+        }
+        if gh.total > 0 && affected > 0 {
+            let x_off = (gh.offline * 1000) / gh.total
+            let x_both = (affected * 1000) / gh.total
+            if x_off > 0 {
+                let cw = bw_class(x_off)
+                b.open("span", [("class", "gh-seg crit ${cw}")])
+                b.close("span")
+            }
+            if x_both > x_off {
+                let ww = bw_class(x_both - x_off)
+                b.open("span", [("class", "gh-seg warn ${ww}")])
+                b.close("span")
+            }
+        }
+        b.open("span", [("class", "bar-void")])
+        b.close("span")
+        b.close("span")
+        b.close("span")
+        b.elem("span", [("class", "gh-frac")], "${gh.online}/${gh.total} online")
+        b.close("div")
+        b.close("a")
+    }
+    b.close("div")
+
+    b.open("div", [("class", "gh-foot")])
+    let foot_txt = if shown < total_groups { "Showing top ${shown} of ${total_groups} groups · ${with_issues} with issues" } else { "All ${total_groups} groups · ${with_issues} with issues" }
+    b.elem("span", [], foot_txt)
+    b.close("div")
+    b.close("section")
+}
+
+priv struct IssueBarSpec {
+    label: str
+    noun: str
+    count: u64
+    total: u64
+    max_n: u64
+    tone: str
+    href: str
+}
+
+/// Bar fill width class `bw-p0`..`bw-p100` (external CSS only; no inline styles).
+priv fn bw_class(per_mille: u64) -> str {
+    let c = if per_mille > 1000u64 { 1000u64 } else { per_mille }
+    let pct = (c + 5u64) / 10u64
+    "bw-p${pct}"
+}
+
+/// One horizontal bar on the shared count scale `max_n` (blood-style hatch bar on void track).
+/// Count > 0 is a link to that filtered list; count == 0 is non-interactive muted.
+priv fn issue_bar_row(mut b: http.HtmlBuf, spec: IssueBarSpec) {
+    let w: u64 = if spec.count > 0 && spec.max_n > 0 {
+        let raw = (spec.count * 1000) / spec.max_n
+        if raw == 0 { 5u64 } else { raw }
+    } else { 0u64 }
+    let tip = "${spec.count} of ${spec.total} ${spec.noun} (${spec.label})"
+    let cls = if spec.count > 0 { "ib-row ${spec.tone}" } else { "ib-row is-zero" }
+    if spec.count > 0 {
+        b.open("a", [("class", cls), ("href", spec.href.clone()), ("title", tip)])
+    } else {
+        b.open("div", [("class", cls), ("title", tip)])
+    }
+    b.elem("span", [("class", "ib-label")], spec.label)
+    b.open("span", [("class", "ib-track")])
+    b.open("span", [("class", "bar-track"), ("aria-hidden", "true")])
+    if w > 0 {
+        b.open("span", [("class", "ib-fill ${spec.tone} ${bw_class(w)}")])
+        b.close("span")
+    }
+    b.open("span", [("class", "bar-void")])
+    b.close("span")
+    b.close("span")
+    b.close("span")
+    b.elem("span", [("class", "ib-count")], "${spec.count}")
+    if spec.count > 0 { b.close("a") } else { b.close("div") }
+}
+
+priv fn issue_group_head(mut b: http.HtmlBuf, title: str, total: u64) {
+    b.open("div", [("class", "ib-group-head")])
+    b.elem("span", [], title)
+    b.elem("span", [("class", "ib-total")], "of ${total} total")
+    b.close("div")
+}
+
+/// Fleet issues breakdown as 6 horizontal bars on ONE shared count scale so
+/// bars compare honestly whether the fleet has 10 or 600+ servers (no green).
+priv fn fleet_state_breakdown_card(mut b: http.HtmlBuf, stats: fleetview.domain.Stats) {
+    let m1 = max_u64(stats.servers_offline, stats.servers_warning)
+    let m2 = max_u64(stats.services_stopped, stats.services_paused)
+    let m3 = max_u64(stats.disks_critical, stats.disks_warning)
+    let max_n = max_u64(1, max_u64(m1, max_u64(m2, m3)))
+
+    b.open("section", [("class", "panel ov-breakdown")])
+    b.open("div", [("class", "panel-head")])
+    b.open("div", [("class", "panel-title-group")])
+    b.elem("h2", [("class", "panel-title")], "Fleet issues breakdown")
+    b.elem("span", [("class", "panel-sub-inline")], "Non-healthy counts · max bar = ${max_n} items")
+    b.close("div")
+    b.close("div")
+
+    b.open("div", [("class", "ib-list")])
+    b.open("div", [("class", "ib-group")])
+    issue_group_head(mut b, "Servers", stats.servers_total)
+    issue_bar_row(mut b, IssueBarSpec { label: "Offline", noun: "servers", count: stats.servers_offline, total: stats.servers_total, max_n: max_n, tone: "crit", href: "/servers?status=offline" })
+    issue_bar_row(mut b, IssueBarSpec { label: "Degraded", noun: "servers", count: stats.servers_warning, total: stats.servers_total, max_n: max_n, tone: "warn", href: "/servers?status=warning" })
+    b.close("div")
+
+    b.open("div", [("class", "ib-group")])
+    issue_group_head(mut b, "Services", stats.services_total)
+    issue_bar_row(mut b, IssueBarSpec { label: "Stopped", noun: "services", count: stats.services_stopped, total: stats.services_total, max_n: max_n, tone: "crit", href: "/services?status=stopped" })
+    issue_bar_row(mut b, IssueBarSpec { label: "Paused", noun: "services", count: stats.services_paused, total: stats.services_total, max_n: max_n, tone: "warn", href: "/services?status=paused" })
+    b.close("div")
+
+    b.open("div", [("class", "ib-group")])
+    issue_group_head(mut b, "Volumes", stats.disks_total)
+    issue_bar_row(mut b, IssueBarSpec { label: "Critical", noun: "volumes ≥85%", count: stats.disks_critical, total: stats.disks_total, max_n: max_n, tone: "crit", href: "/disks?level=critical" })
+    issue_bar_row(mut b, IssueBarSpec { label: "Warning", noun: "volumes ≥85%", count: stats.disks_warning, total: stats.disks_total, max_n: max_n, tone: "warn", href: "/disks?level=warning" })
+    b.close("div")
+    b.close("div")
+    b.close("section")
+}
+
+priv fn active_alerts_card(mut b: http.HtmlBuf, alerts: Vec<fleetview.domain.Alert>, stats: fleetview.domain.Stats) {
+    let alert_limit = if alerts.len() < 8 { alerts.len() } else { 8 }
+    b.open("section", [("class", "panel ov-alerts")])
+    b.open("div", [("class", "panel-head")])
+    b.open("div", [("class", "panel-title-group")])
+    b.elem("h2", [("class", "panel-title")], "Active alerts")
+    b.elem("span", [("class", "panel-sub-inline")], "Showing ${alert_limit} of ${stats.alerts_total} · ${stats.alerts_critical} critical")
+    b.close("div")
+    b.open("a", [("class", "link-btn"), ("href", "/alerts")])
+    b.text("View all →")
+    b.close("a")
+    b.close("div")
+    b.open("div", [("class", "mini-alerts")])
+    for i in 0..alert_limit {
+        let a = alerts[i]
+        let cls = if a.severity == "critical" { "mini-alert crit" } else if a.severity == "warning" { "mini-alert warn" } else { "mini-alert info" }
+        b.open("a", [("class", cls), ("href", "/servers/${a.server_id}"), ("title", a.title.clone())])
+        b.open("span", [("class", "mini-alert-icon"), ("aria-hidden", "true")])
+        let mshape = if a.severity == "critical" { "triangle" } else if a.severity == "warning" { "square" } else { "circle" }
+        shape_icon(mut b, mshape, "mini-svg")
+        b.close("span")
+        b.open("div", [("class", "mini-alert-body")])
+        b.elem("span", [("class", "mini-alert-title")], a.title)
+        b.elem("span", [("class", "mini-alert-sub")], "${a.server_name} · ${a.severity_label} · ${a.priority}")
+        b.close("div")
+        b.elem("span", [("class", "mini-alert-time")], fleetview.domain.format_relative(a.since_minutes))
+        b.close("a")
+    }
+    b.close("div")
+    b.close("section")
+}
+
+pub fn overview_page(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.domain.Alert>, f: fleetview.domain.Filter, has_custom: bool) -> http.SafeHtml {
+    let b = http.HtmlBuf.with_capacity(98304)
+    let stats = fleetview.domain.compute_stats(fleet, alerts)
+
+    let cpu_series = fleetview.domain.fleet_series(fleet, "cpu")
+    let ram_series = fleetview.domain.fleet_series(fleet, "ram")
+    let cpu_last = if cpu_series.len() > 0 { cpu_series[cpu_series.len() - 1] } else { stats.avg_cpu }
+    let ram_last = if ram_series.len() > 0 { ram_series[ram_series.len() - 1] } else { stats.avg_ram }
+    let s_reach = fleetview.domain.sample_kpi_series("reachable", stats.servers_reachable)
+    let s_alert = fleetview.domain.sample_kpi_series("alerts", stats.alerts_total)
+    let s_serv = fleetview.domain.sample_kpi_series("services", stats.services_running)
+    let s_disk = fleetview.domain.sample_kpi_series("disks_low", stats.disks_low)
+    let s_store = fleetview.domain.sample_kpi_series("storage_pp", stats.disks_used_pct)
+    let s_p1 = fleetview.domain.sample_kpi_series("p1", stats.p1)
+
+    page_head(mut b, "Fleet overview", "${stats.servers_reachable} of ${stats.servers_total} servers reachable · ${stats.alerts_total} active alerts (${stats.alerts_critical} critical)", "View alerts", "/alerts")
+
+    // Pulse: 8 StatRail tiles in Blood crimson MiniBars style.
+    b.open("div", [("class", "kpi-rail"), ("role", "group"), ("aria-label", "Fleet key metrics")])
+    kpi_tile(mut b, KpiTileSpec {
+        label: "Servers reachable",
+        value: "${stats.servers_reachable}", denom: "/ ${stats.servers_total}", is_pct: false,
+        sub: "${stats.servers_online} online · ${stats.servers_warning} degraded · ${stats.servers_offline} offline",
+        sub_tip: "${stats.servers_total} total: ${stats.servers_online} online + ${stats.servers_warning} degraded = ${stats.servers_reachable} reachable, plus ${stats.servers_offline} offline",
+        href: "/servers", series: s_reach,
+        delta: fleetview.domain.trend_delta(s_reach, "up", "servers", false),
+        bar_tip: "Reachable servers per interval over the last 60 min (now ${stats.servers_reachable} of ${stats.servers_total})",
+    })
+    kpi_tile(mut b, KpiTileSpec {
+        label: "Active alerts",
+        value: "${stats.alerts_total}", denom: "", is_pct: false,
+        sub: "${stats.alerts_critical} critical · ${stats.alerts_warning} warning · ${stats.alerts_info} info",
+        sub_tip: "${stats.alerts_total} open alerts by severity: ${stats.alerts_critical} critical + ${stats.alerts_warning} warning + ${stats.alerts_info} info",
+        href: "/alerts", series: s_alert,
+        delta: fleetview.domain.trend_delta(s_alert, "invert", "alerts", false),
+        bar_tip: "Active alerts per interval over the last 60 min (now ${stats.alerts_total})",
+    })
+    kpi_tile(mut b, KpiTileSpec {
+        label: "Services running",
+        value: "${stats.services_running}", denom: "/ ${stats.services_total}", is_pct: false,
+        sub: "${stats.services_stopped} stopped · ${stats.services_paused} paused",
+        sub_tip: "${stats.services_total} services: ${stats.services_running} running + ${stats.services_stopped} stopped + ${stats.services_paused} paused",
+        href: "/services", series: s_serv,
+        delta: fleetview.domain.trend_delta(s_serv, "up", "services", false),
+        bar_tip: "Services running per interval over the last 60 min (now ${stats.services_running} of ${stats.services_total})",
+    })
+    kpi_tile(mut b, KpiTileSpec {
+        label: "Disks ≥85% full",
+        value: "${stats.disks_low}", denom: "/ ${stats.disks_total}", is_pct: false,
+        sub: "${stats.disks_critical} critical · ${stats.disks_warning} warning",
+        sub_tip: "${stats.disks_low} of ${stats.disks_total} disks ≥85%: ${stats.disks_critical} critical (≥92%), ${stats.disks_warning} warning (85–91%)",
+        href: "/disks?level=critical,warning", series: s_disk,
+        delta: fleetview.domain.trend_delta(s_disk, "invert", "disks", false),
+        bar_tip: "Disks ≥85% full per interval over the last 60 min (now ${stats.disks_low} of ${stats.disks_total})",
+    })
+
+    kpi_tile(mut b, KpiTileSpec {
+        label: "Avg CPU load",
+        value: "${cpu_last}", denom: "", is_pct: true,
+        sub: "avg among ${stats.servers_reachable} reachable",
+        sub_tip: "Mean CPU among ${stats.servers_reachable} reachable servers, now ${cpu_last}%",
+        href: "/servers?sort=cpu&dir=desc", series: cpu_series.clone(),
+        delta: fleetview.domain.trend_delta(cpu_series, "neutral", "", true),
+        bar_tip: "Mean CPU among ${stats.servers_reachable} reachable servers, last 60 min (now ${cpu_last}%)",
+    })
+    kpi_tile(mut b, KpiTileSpec {
+        label: "Avg memory",
+        value: "${ram_last}", denom: "", is_pct: true,
+        sub: "avg among ${stats.servers_reachable} reachable",
+        sub_tip: "Mean memory among ${stats.servers_reachable} reachable servers, now ${ram_last}%",
+        href: "/servers?sort=ram&dir=desc", series: ram_series.clone(),
+        delta: fleetview.domain.trend_delta(ram_series, "neutral", "", true),
+        bar_tip: "Mean memory among ${stats.servers_reachable} reachable servers, last 60 min (now ${ram_last}%)",
+    })
+    kpi_tile(mut b, KpiTileSpec {
+        label: "Storage used",
+        value: "${stats.disks_used_pct}", denom: "", is_pct: true,
+        sub: "${fleetview.domain.format_gb(stats.disks_used_gb)} of ${fleetview.domain.format_gb(stats.disks_total_gb)}",
+        sub_tip: "Total disk capacity: ${fleetview.domain.format_gb(stats.disks_used_gb)} used and ${fleetview.domain.format_gb(stats.disks_free_gb)} free of ${fleetview.domain.format_gb(stats.disks_total_gb)}",
+        href: "/disks?sort=usage&dir=desc", series: s_store,
+        delta: fleetview.domain.trend_delta(s_store, "neutral", "", true),
+        bar_tip: "Overall disk capacity used % per interval, last 60 min (now ${stats.disks_used_pct}%)",
+    })
+    kpi_tile(mut b, KpiTileSpec {
+        label: "P1 alerts",
+        value: "${stats.p1}", denom: "/ ${stats.alerts_total}", is_pct: false,
+        sub: "${stats.p2} P2 · ${stats.p3} P3 · ${stats.p4} P4",
+        sub_tip: "${stats.p1} of ${stats.alerts_total} open alerts are P1; remaining by priority: ${stats.p2} P2, ${stats.p3} P3, ${stats.p4} P4",
+        href: "/alerts?priority=P1", series: s_p1,
+        delta: fleetview.domain.trend_delta(s_p1, "invert", "P1 alerts", false),
+        bar_tip: "P1 priority alerts per interval over the last 60 min (now ${stats.p1})",
+    })
+    b.close("div")
+    b.elem("p", [("class", "kpi-rail-note")], "Last 60 min · deltas compare now vs start of window (counts in absolute numbers, load in percentage points pp) · CPU & memory are averages among reachable servers.")
+
+    // Hero: prioritized alerts + clickable fleet state breakdown.
+    b.open("div", [("class", "ov-hero")])
+    active_alerts_card(mut b, alerts, stats)
+    fleet_state_breakdown_card(mut b, stats)
+    b.close("div")
+
+    // Group-level context right after issues.
+    group_health_strip(mut b, fleet)
+
+    // Fleet CPU & memory telemetry charts at the bottom of Overview.
+    b.open("div", [("class", "chart-cols ov-charts")])
+    chart_card(mut b, "Fleet CPU utilization", stats.avg_cpu, "%", "Reachable mean · last hour", "", "", cpu_series, "cpu", false, "ov-cpu")
+    chart_card(mut b, "Fleet memory utilization", stats.avg_ram, "%", "Reachable mean · last hour", "", "", ram_series, "ram", false, "ov-ram")
+    b.close("div")
+
+    shell("Fleet overview — Fleet", "Overview", "/overview", "", "/overview", fleet, alerts, f, "overview", "", has_custom, b.finish())
+}

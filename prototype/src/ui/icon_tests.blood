@@ -1,0 +1,59 @@
+namespace fleetview.ui
+
+test "all static/icons SVG files render cleanly via svg battery with unclipped bounds" {
+    provide { std.sys.Host } {
+        let names: Vec<str> = [
+            "activity", "alert", "bell", "check", "clock", "code", "disk",
+            "external", "folder", "grid", "info", "layers", "menu", "palette",
+            "pin", "plus", "reset", "search", "server", "sun", "tag",
+        ]
+        let n48: u64 = 48
+        let total_px: u64 = 48 * 48
+        for name in names {
+            let path = "static/icons/${name}.svg"
+            let bytes: Vec<u8> = std.sys.Fs.read(path)?
+
+            let vp = svg.probe_svg_viewport(bytes, 0, 0)?
+            assert vp.width == 24 && vp.height == 24
+
+            let surf = svg.render(bytes, n48, n48)?
+            assert surf.width == n48 && surf.height == n48
+            assert surf.pixels.len() == total_px * 4
+
+            let lit: u64 = 0
+            for y in 0..n48 {
+                for x in 0..n48 {
+                    let idx = (y * n48 + x) * 4 + 3
+                    let alpha = surf.pixels[idx]
+                    if x == 0 || y == 0 || x == n48 - 1 || y == n48 - 1 {
+                        assert alpha == 0
+                    }
+                    if alpha > 0 { lit += 1 }
+                }
+            }
+            assert lit > 40
+        }
+    }
+}
+
+test "icon() emits safe static <use> references with inline fallback for unknown names" {
+    let names: Vec<str> = [
+            "activity", "alert", "bell", "check", "clock", "code", "disk",
+            "external", "folder", "grid", "info", "layers", "menu", "palette",
+            "pin", "plus", "reset", "search", "server", "sun", "tag",
+        ]
+    for name in names {
+        let b = http.HtmlBuf.new()
+        icon(mut b, name, "icon")
+        let markup = b.finish().into_str()
+        assert markup.contains("<use href=\"/static/icons/${name}.svg\">")
+        assert markup.contains("viewBox=\"0 0 24 24\"") && markup.contains("fill=\"currentColor\"") && !markup.contains("stroke=")
+        assert markup.contains("aria-hidden=\"true\"")
+        assert !markup.contains("style=") && !markup.contains("<script")
+    }
+    // Unknown / hostile names never become URLs or tags
+    let b2 = http.HtmlBuf.new()
+    icon(mut b2, "><script>alert(1)</script>", "icon")
+    let m2 = b2.finish().into_str()
+    assert m2.contains("<circle") && !m2.contains("<use") && !m2.contains("<script")
+}

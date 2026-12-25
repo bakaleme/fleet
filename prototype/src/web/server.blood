@@ -1,0 +1,295 @@
+/// HTTP entry point for Fleetview, built on Blood's first-party `http` battery.
+///
+/// `layer FleetviewApp: http.App` wires routes to pure page functions in
+/// `fleetview.ui` and mutations to `fleetview.store.FleetStore`. All forms answer
+/// `303` redirects (POST/Redirect/GET), so every workflow runs with zero JS.
+/// Every response carries strict security headers.
+namespace fleetview.web
+
+pub const ROUTE_ROOT: u32 = 0
+pub const ROUTE_OVERVIEW: u32 = 1
+pub const ROUTE_SERVERS: u32 = 2
+pub const ROUTE_SERVER_DETAIL: u32 = 3
+pub const ROUTE_SERVICES: u32 = 4
+pub const ROUTE_DISKS: u32 = 5
+pub const ROUTE_ALERTS: u32 = 6
+pub const ROUTE_SEARCH: u32 = 7
+pub const ROUTE_PRI_SET: u32 = 8
+pub const ROUTE_TAG_ADD: u32 = 9
+pub const ROUTE_TAG_REMOVE: u32 = 10
+pub const ROUTE_RESET: u32 = 11
+pub const ROUTE_API_SUMMARY: u32 = 12
+pub const ROUTE_CSS: u32 = 13
+pub const ROUTE_FAVICON: u32 = 14
+pub const ROUTE_FONT: u32 = 15
+pub const ROUTE_API_SEARCH: u32 = 16
+pub const ROUTE_THEME_CSS: u32 = 17
+pub const ROUTE_GROUPS: u32 = 18
+pub const ROUTE_MAIN_TAG_SET: u32 = 19
+pub const ROUTE_DESIGN: u32 = 20
+pub const ROUTE_ICON_SVG: u32 = 23
+
+fn redirect_to(location: str) -> http.Response {
+    http.Response.status(303).with_header("Location", location)
+}
+
+fn strip_notice(url: str) -> str {
+    let qpos = url.find("?") ?? url.len()
+    if qpos >= url.len() { return url.clone() }
+    let base = url[..qpos].clone()
+    let query = url[qpos + 1..url.len()].clone()
+    let kept: Vec<str> = []
+    for pair in query.split("&") {
+        let p = pair.trim()
+        if p.len() == 0 || p.starts_with("notice=") { continue }
+        kept.push(p.clone())
+    }
+    if kept.len() == 0 { return base }
+    "${base}?${std.text.join(kept, "&")}"
+}
+
+fn redirect_with(path: str, code: str) -> http.Response {
+    let hash_pos = path.find("#") ?? path.len()
+    let base_url = if hash_pos < path.len() { path[..hash_pos].clone() } else { path.clone() }
+    let frag = if hash_pos < path.len() { path[hash_pos..path.len()].clone() } else { "" }
+    let clean = strip_notice(base_url)
+    if code.len() == 0 { return redirect_to("${clean}${frag}") }
+    let sep = if clean.contains("?") { "&" } else { "?" }
+    redirect_to("${clean}${sep}notice=${code}${frag}")
+}
+
+fn form_field(pairs: Vec<(str, str)>, key: str) -> str {
+    http.Form.get_cloned(pairs, key) ?? ""
+}
+
+fn safe_filename(name: str, ext: str) -> bool {
+    if !name.ends_with(ext) { return false }
+    if name.contains("..") || name.len() > 80 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'
+        if !ok { return false }
+    }
+    true
+}
+
+fn read_static_file(rel: str, content_type: str, cache: bool) -> http.Response needs { std.sys.Fs, std.sys.Env } {
+    let root = std.sys.Env.var("FLEET_STATIC_DIR") ?? "static"
+    let path = std.path.join(root, rel)
+    let bytes: Vec<u8> = try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            return http.Response.text(404, "Not found\n")
+        }
+    }
+    let r = http.Response.bytes(200, bytes).with_content_type(content_type)
+    if cache {
+        return r.with_header("Cache-Control", "public, max-age=86400")
+    }
+    r.with_header("Cache-Control", "no-cache")
+}
+
+fn not_found_html(fleet: fleetview.domain.Fleet, alerts: Vec<fleetview.domain.Alert>, f: fleetview.domain.Filter, custom: bool) -> http.SafeHtml {
+    fleetview.ui.not_found_page(fleet, alerts, f, custom)
+}
+
+fn html_ok(move page: http.SafeHtml) -> http.Response {
+    http.Response.html(200, move page)
+}
+
+fn with_security(move res: http.Response, is_static: bool) -> http.Response {
+    res = res.with_header("Content-Security-Policy", "default-src 'self'; script-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+    res = res.with_header("X-Content-Type-Options", "nosniff")
+    res = res.with_header("Referrer-Policy", "no-referrer")
+    res = res.with_header("X-Frame-Options", "DENY")
+    if !is_static {
+        res = res.with_header("Cache-Control", "no-store")
+    }
+    res
+}
+
+layer FleetviewApp: http.App needs { fleetview.store.FleetStore, std.sys.Fs, std.sys.Env } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", ROUTE_ROOT)?
+        b.add(.Get, "/overview", ROUTE_OVERVIEW)?
+        b.add(.Get, "/servers", ROUTE_SERVERS)?
+        b.add(.Get, "/groups", ROUTE_GROUPS)?
+        b.add(.Get, "/design", ROUTE_DESIGN)?
+        b.add(.Get, "/servers/{id}", ROUTE_SERVER_DETAIL)?
+        b.add(.Get, "/services", ROUTE_SERVICES)?
+        b.add(.Get, "/disks", ROUTE_DISKS)?
+        b.add(.Get, "/alerts", ROUTE_ALERTS)?
+        b.add(.Get, "/search", ROUTE_SEARCH)?
+        b.add(.Post, "/priorities/set", ROUTE_PRI_SET)?
+        b.add(.Post, "/tags/add", ROUTE_TAG_ADD)?
+        b.add(.Post, "/tags/remove", ROUTE_TAG_REMOVE)?
+        b.add(.Post, "/main-tag/set", ROUTE_MAIN_TAG_SET)?
+        b.add(.Post, "/reset", ROUTE_RESET)?
+        b.add(.Get, "/api/summary", ROUTE_API_SUMMARY)?
+        b.add(.Get, "/api/search", ROUTE_API_SEARCH)?
+        b.add(.Get, "/static/styles.css", ROUTE_CSS)?
+        b.add(.Get, "/static/favicon.svg", ROUTE_FAVICON)?
+        b.add(.Get, "/static/icons/{name}", ROUTE_ICON_SVG)?
+        b.add(.Get, "/static/fonts/{name}", ROUTE_FONT)?
+        b.add(.Get, "/static/themes/{name}", ROUTE_THEME_CSS)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) { return answer }
+
+        let route = req.route_id
+        if route == ROUTE_CSS {
+            return with_security(read_static_file("styles.css", "text/css; charset=utf-8", false), true)
+        }
+        if route == ROUTE_FAVICON {
+            return with_security(read_static_file("favicon.svg", "image/svg+xml", true), true)
+        }
+        if route == ROUTE_ICON_SVG {
+            let iname = req.param(0) ?? ""
+            if !safe_filename(iname, ".svg") {
+                return with_security(http.Response.status(400), true)
+            }
+            return with_security(read_static_file("icons/${iname}", "image/svg+xml", false), true)
+        }
+        if route == ROUTE_THEME_CSS {
+            let tname = req.param(0) ?? ""
+            let allowed = tname == "crimson-dark.css" || tname == "crimson-light.css" || tname == "high-contrast.css"
+            if !allowed || !safe_filename(tname, ".css") {
+                return with_security(http.Response.status(404), true)
+            }
+            return with_security(read_static_file("themes/${tname}", "text/css; charset=utf-8", false), true)
+        }
+        if route == ROUTE_FONT {
+            let font_name = req.param(0) ?? ""
+            if !safe_filename(font_name, ".woff2") {
+                return with_security(http.Response.status(400), true)
+            }
+            return with_security(read_static_file("fonts/${font_name}", "font/woff2", true), true)
+        }
+
+        let fleet = fleetview.store.FleetStore.snapshot()
+        let alerts = fleetview.domain.build_alerts(fleet)
+        let custom = fleetview.store.FleetStore.is_custom()
+        let query = std.text.from_utf8_lossy(req.query())
+        let f = fleetview.ui.parse_filter(query)
+
+        if route == ROUTE_API_SUMMARY {
+            return with_security(http.Response.json(200, fleetview.domain.compute_stats(fleet, alerts)), false)
+        }
+
+        if route == ROUTE_API_SEARCH {
+            let q = form_field(http.Form.parse(query), "q")
+            let results = fleetview.domain.search_fleet(fleet, q)
+            let env = fleetview.domain.SearchEnvelope { query: q, count: results.len(), results: results }
+            return with_security(http.Response.json(200, env), false)
+        }
+
+        if route == ROUTE_PRI_SET {
+            let pairs = http.Form.parse(std.text.from_utf8_lossy(req.body_bytes()))
+            let kind = form_field(pairs, "kind")
+            let id = form_field(pairs, "id")
+            let priority = form_field(pairs, "priority")
+            let target = fleetview.domain.safe_return(form_field(pairs, "return"), "/overview")
+            if fleetview.store.FleetStore.set_priority(kind, id, priority) {
+                return with_security(redirect_with(target, "saved"), false)
+            }
+            return with_security(redirect_with(target, "not_found"), false)
+        }
+
+        if route == ROUTE_TAG_ADD {
+            let pairs = http.Form.parse(std.text.from_utf8_lossy(req.body_bytes()))
+            let server_id = form_field(pairs, "server_id")
+            let tag = form_field(pairs, "tag")
+            let fallback = "/servers/${server_id}"
+            let target = fleetview.domain.safe_return(form_field(pairs, "return"), fallback)
+            let code = fleetview.store.FleetStore.add_tag(server_id, tag)
+            return with_security(redirect_with(target, code), false)
+        }
+
+        if route == ROUTE_TAG_REMOVE {
+            let pairs = http.Form.parse(std.text.from_utf8_lossy(req.body_bytes()))
+            let server_id = form_field(pairs, "server_id")
+            let tag = form_field(pairs, "tag")
+            let fallback = "/servers/${server_id}"
+            let target = fleetview.domain.safe_return(form_field(pairs, "return"), fallback)
+            if fleetview.store.FleetStore.remove_tag(server_id, tag) {
+                return with_security(redirect_with(target, "tag_removed"), false)
+            }
+            return with_security(redirect_with(target, "not_found"), false)
+        }
+
+        if route == ROUTE_MAIN_TAG_SET {
+            let pairs = http.Form.parse(std.text.from_utf8_lossy(req.body_bytes()))
+            let server_id = form_field(pairs, "server_id")
+            let tag = form_field(pairs, "tag")
+            let fallback = "/servers/${server_id}"
+            let target = fleetview.domain.safe_return(form_field(pairs, "return"), fallback)
+            let code = fleetview.store.FleetStore.set_main_tag(server_id, tag)
+            return with_security(redirect_with(target, code), false)
+        }
+
+        if route == ROUTE_RESET {
+            fleetview.store.FleetStore.reset()
+            let pairs = http.Form.parse(std.text.from_utf8_lossy(req.body_bytes()))
+            let target = fleetview.domain.safe_return(form_field(pairs, "return"), "/overview")
+            return with_security(redirect_with(target, "reset"), false)
+        }
+
+        if route == ROUTE_ROOT || route == ROUTE_OVERVIEW {
+            return with_security(html_ok(fleetview.ui.overview_page(fleet, alerts, f, custom)), false)
+        }
+        if route == ROUTE_DESIGN {
+            return with_security(html_ok(fleetview.ui.design_system_page(fleet, alerts, f, custom)), false)
+        }
+        if route == ROUTE_GROUPS {
+            return with_security(html_ok(fleetview.ui.groups_page(fleet, alerts, f, custom)), false)
+        }
+        if route == ROUTE_SERVERS {
+            return with_security(html_ok(fleetview.ui.servers_page(fleet, alerts, f, custom)), false)
+        }
+        if route == ROUTE_SERVER_DETAIL {
+            let id = req.param(0) ?? ""
+            let html = fleetview.ui.server_detail_page(fleet, alerts, id, f, custom)
+            if fleetview.domain.find_server(fleet, id) is .None {
+                return with_security(http.Response.html(404, move html), false)
+            }
+            return with_security(http.Response.html(200, html), false)
+        }
+        if route == ROUTE_SERVICES {
+            return with_security(html_ok(fleetview.ui.services_page(fleet, alerts, f, custom)), false)
+        }
+        if route == ROUTE_DISKS {
+            return with_security(html_ok(fleetview.ui.disks_page(fleet, alerts, f, custom)), false)
+        }
+        if route == ROUTE_ALERTS {
+            return with_security(html_ok(fleetview.ui.alerts_page(fleet, alerts, f, custom)), false)
+        }
+        if route == ROUTE_SEARCH {
+            return with_security(html_ok(fleetview.ui.search_page(fleet, alerts, f, custom)), false)
+        }
+        with_security(http.Response.html(404, move not_found_html(fleet, alerts, f, custom)), false)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, fleetview.store.FleetStore.InMemory, FleetviewApp } {
+        let raw_port = std.sys.Env.var("PORT") ?? "8080"
+        let parsed = std.num.parse_u64(raw_port) ?? 8080u64
+        let port: u16 = if parsed == 0 || parsed > 65535 { 8080 } else { parsed.to_u16() }
+        try {
+            std.sys.Stdio.eprintln("Fleetview listening on http://127.0.0.1:${port}")
+            http.serve(port)?
+            0u8
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("Fleetview failed to bind port ${port} (set PORT to choose another port)")
+                1u8
+            }
+            err => {
+                std.sys.Stdio.eprintln("Fleetview server error: ${std.text.show(err)}")
+                1u8
+            }
+        }
+    }
+}

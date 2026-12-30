@@ -252,15 +252,18 @@ pub fn sparkline(mut b: html.Buffer, values: Vec<u64>, width: u64, height: u64, 
 }
 
 priv fn chart_points(values: Vec<u64>, x0: u64, y0: u64, cw: u64, ch: u64) -> Vec<(u64, u64)> {
-    // Right-align partial histories to `now` across a 12-sample (60m) window.
-    // 12 samples span 11 intervals so the last sample lands exactly on the "now" tick.
+    // Right-align the last 12 samples (60m) to `now`; 12 samples span 11 intervals
+    // so the last sample lands exactly on the "now" tick.
     let pts: Vec<(u64, u64)> = []
-    let n = values.len()
-    if n == 0 { return pts }
+    let total = values.len()
+    if total == 0 { return pts }
+    let start = if total > 12 { total - 12 } else { 0 }
+    let n = total - start
     let slots: u64 = 11
     for i in 0..n {
-        let v = if values[i] > 100 { 100u64 } else { values[i] }
-        let slot = if n <= 12 { 12u64 - n + i } else { i }
+        let v0 = values[start + i]
+        let v = if v0 > 100 { 100u64 } else { v0 }
+        let slot = 12u64 - n + i
         let x = x0 + (slot * cw) / slots
         let y = y0 + ch - (v * ch) / 100
         pts.push((x, y))
@@ -290,10 +293,12 @@ pub fn area_chart(mut b: html.Buffer, values: Vec<u64>, tone: str, threshold: u6
 
         // 1) Area wash underneath grid and threshold so reference lines stay visible.
         let pts = chart_points(values, x0, y0, cw, ch)
+        let poly_strs: Vec<str> = []
         if pts.len() >= 2 {
-            let poly_strs: Vec<str> = []
             for p in pts { poly_strs.push("${p.0},${p.1}") }
-            let line_pts = std.text.join(poly_strs, " ")
+        }
+        let line_pts = std.text.join(poly_strs, " ")
+        if pts.len() >= 2 {
             let first_px = pts[0].0
             let last_px = pts[pts.len() - 1].0
             let area_poly = "${first_px},${bottom} ${line_pts} ${last_px},${bottom}"
@@ -318,9 +323,7 @@ pub fn area_chart(mut b: html.Buffer, values: Vec<u64>, tone: str, threshold: u6
         // 4) Stroke line, endpoint dot (or honest empty placeholder).
         if pts.len() > 0 {
             if pts.len() >= 2 {
-                let poly_strs: Vec<str> = []
-                for p in pts { poly_strs.push("${p.0},${p.1}") }
-                sv.void_element("polyline", [("points", std.text.join(poly_strs, " ")), ("fill", "none"), ("class", "area-line ${tone}"), ("stroke-width", "2"), ("stroke-linejoin", "round"), ("stroke-linecap", "round")])
+                sv.void_element("polyline", [("points", line_pts.clone()), ("fill", "none"), ("class", "area-line ${tone}"), ("stroke-width", "2"), ("stroke-linejoin", "round"), ("stroke-linecap", "round")])
             }
             let last_p = pts[pts.len() - 1]
             sv.void_element("circle", [("cx", "${last_p.0}"), ("cy", "${last_p.1}"), ("r", if pts.len() == 1 { "5" } else { "3.5" }), ("class", "area-dot ${tone}")])
@@ -424,7 +427,7 @@ priv fn mbar_dec1(t: u64) -> str {
 /// 0-100% series, group total for count series); `max_val == 0` scales to the
 /// window peak. Zero buckets omitted, min 5-unit floor only for nonzero values.
 pub fn mini_bars(mut b: html.Buffer, spec: SparkSpec) {
-    let values = spec.values.clone()
+    let values = spec.values.view_of()
     if values.len() < 2 { return }
     let start = if values.len() > 28 { values.len() - 28 } else { 0u64 }
     let n = values.len() - start

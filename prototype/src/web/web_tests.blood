@@ -510,7 +510,7 @@ test "overview KPI rail renders 8 crimson MiniBars tiles with clear trend semant
         assert count_sub(html, "avg among 8 reachable") >= 2
         assert html.contains("class=\"pp-unit\"")
         assert html.contains("class=\"kpi-rail-note\"")
-        assert html.contains("preserveAspectRatio=\"xMaxYMax slice\"")
+        assert html.contains("preserveAspectRatio=\"none\"")
         assert html.contains("kpi-sub-parts")
         assert html.contains(" online</span>") && html.contains(" degraded</span>") && html.contains(" offline</span>")
         assert html.contains(" critical</span>") && html.contains(" warning</span>") && html.contains(" info</span>")

@@ -422,7 +422,7 @@ priv fn mbar_dec1(t: u64) -> str {
 
 
 /// `MiniBars` bar component: 0-anchored solid bars in a 100x100 viewBox
-/// (`preserveAspectRatio="xMaxYMax slice"`, trims old values left when tight).
+/// (`preserveAspectRatio="none"` — accurate bar heights; no vertical crop).
 /// When `max_val > 0`, bar heights are exact shares of `max_val` (e.g. 100 for
 /// 0-100% series, group total for count series); `max_val == 0` scales to the
 /// window peak. Zero buckets omitted, min 5-unit floor only for nonzero values.
@@ -446,7 +446,7 @@ pub fn mini_bars(mut b: html.Buffer, spec: SparkSpec) {
     let pitch_num = 1000u64 + gap_t
     let bw_t = (pitch_num / n) - gap_t
 
-    b.element_with("svg", { t => put_attrs(mut t, [("class", "kpi-bars"), ("viewBox", "0 0 100 100"), ("preserveAspectRatio", "xMaxYMax slice"), ("fill", "currentColor"), ("role", "img"), ("aria-label", spec.tip.clone())]) }) { sv =>
+    b.element_with("svg", { t => put_attrs(mut t, [("class", "kpi-bars"), ("viewBox", "0 0 100 100"), ("preserveAspectRatio", "none"), ("fill", "currentColor"), ("role", "img"), ("aria-label", spec.tip.clone())]) }) { sv =>
         sv.element("title", [], spec.tip.clone())
         for k in 0..n {
             let v = values[start + k]

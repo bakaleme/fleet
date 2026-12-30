@@ -7,8 +7,7 @@
 | Path | What it is | Status |
 | --- | --- | --- |
 | `prototype/` | Fleet server and UI. Local store seeded with sample data (`data/fleet.db`; gitignored); never contacts Nagios or reads `config/`. | **Active code** |
-| `site/` | Local static build output from `prototype/` (`build-site.sh`). | **Gitignored** on `main` |
-| `gh-pages` branch | Root holds static HTML published by `build-site.sh --publish` for GitHub Pages. | **Pages source** (`gh-pages` `/`) |
+| `docs/` | Generated static site output from `prototype/build-site.sh`. | **Pages source** (`main` `/docs`) |
 | `config/*.toml` | Human-owned example policy files for future Nagios target. | **Future target** — code never reads or writes them |
 | `planning/` | `ARCHITECTURE.md` and `DATA_INGESTION.md`: design for future Nagios 4.4.6 + TOML target. | **Future target spec — not implemented** |
 
@@ -60,7 +59,7 @@ Expected in prototype (avoid false positives): group = `main_tag` (`tags[0]`/`Un
 - **Git:**
   - **Never commit, push, force-push or create branches unless user explicitly asks.** Leave changes uncommitted locally.
   - **Docs and scripts are tracked:** `README.md`, `AGENTS.md`, `DESIGN.md`, `planning/*.md`, `prototype/*.md`, and `script/` live in the repo — keep links in tracked docs valid on GitHub.
-  - **`site/` is gitignored; `gh-pages` branch is Pages output** (`https://bakaleme.github.io/fleet/`). Run `./build-site.sh --publish` only when publishing is asked.
+  - **`docs/` holds tracked Pages output** (`https://bakaleme.github.io/fleet/`; GitHub Pages source `main` `/docs`). Run `prototype/build-site.sh` after UI changes and commit `docs/`; publish only when asked.
   - **`classic-yellow` branch** = yellow warning `#ebb432`; **`main`** = monochrome status (`DESIGN.md` §6.1). Don't mix.
 
 ## 5. Terms and Neutrality

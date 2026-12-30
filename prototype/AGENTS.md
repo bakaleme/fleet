@@ -53,7 +53,7 @@ Dependency graph is acyclic by namespace: `domain` ← `store`/`ui` ← `web`/`t
 | `web/web_tests.blood` | HTTP integration tests (socket-free `http.TestReq` + `http.call_req` via `get`/`post_form` in `provide` blocks) |
 | `domain/model_tests.blood`, `ui/*_tests.blood` | Unit tests: domain rules, theme WCAG/drift, icon SVG raster (`svg.render`) |
 | `tools/theme_gen.blood` | Writes `static/themes/<id>.css` |
-| `tools/site_gen.blood` | Static Pages exporter into `SITE_OUT_DIR` (default `../site`); relative URLs, safe GET forms, CSP meta, copies `static/` + `icon_names()` SVGs. `./build-site.sh` cleans and builds `../site`; `--publish` commits `site/` contents to `gh-pages` branch root via isolated git index |
+| `tools/site_gen.blood` | Static Pages exporter into `SITE_OUT_DIR` (default `../docs`); relative URLs, safe GET forms, CSP meta, copies `static/` + `icon_names()` SVGs. `./build-site.sh` cleans and builds `../docs` (tracked on `main`, served by GitHub Pages `main` `/docs`) |
 
 **Dev fixture switch (`break-ui`):** run server with `FLEET_DEV_DATA_SWITCH=1` to show bottom-center `Demo data / Worst case / Empty / One / 1,000 rows` links (`?data=demo|worst|empty|one|many`, persisted via `filter_pairs` `data` param, `"demo"` omitted from URLs). Without env var, toggle is never rendered and `?data=` is ignored (Pages export runs without it). Keep fixtures for regression tests after fixes.
 
@@ -88,4 +88,4 @@ blood run fleet.tools.main && chmod 644 static/themes/*.css   # only after theme
 
 - Run: `./run.sh` or `PORT=8080 FLEET_STATIC_DIR="$PWD/static" ./fleet` (`127.0.0.1`).
 - **Restart `8080` safely:** PID from `ss -ltnp` → `kill` → wait until `ss -ltn` shows port closed → start `PORT=8080 FLEET_STATIC_DIR="$PWD/static" FLEET_DEV_DATA_SWITCH=1 nohup ./fleet > /tmp/opencode/fleet-preview.log 2>&1 < /dev/null &` (dev toggle available locally, default `Demo data`; SQLite store at `data/fleet.db`) → `curl` smoke check → POST `/reset` (`return=/overview`) if store mutated → hard-reload browser (`ignoreCache: true`). Keep `8080` on `main` in clean Sample data.
-- **DOM/usability checks:** `0` `<script>`/`[style]`/`on*`; `<use>` icons `200`; security headers; `scrollWidth <= clientWidth` at `1440`/`390`/`320`; popovers in viewport + Escape close; form values via `form.elements`. Clean up test Chrome/profiles/ports (`ss -ltn`). No commit/push or `docs/` regeneration for publish unless asked.
+- **DOM/usability checks:** `0` `<script>`/`[style]`/`on*`; `<use>` icons `200`; security headers; `scrollWidth <= clientWidth` at `1440`/`390`/`320`; popovers in viewport + Escape close; form values via `form.elements`. Clean up test Chrome/profiles/ports (`ss -ltn`). No commit/push or `docs/` rebuild for publish unless asked.

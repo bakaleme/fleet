@@ -24,6 +24,3 @@ Thumbs.db
 *.log
 *.tmp
 *.out
-
-# Local static site build output (published to gh-pages branch root via build-site.sh --publish)
-/site/

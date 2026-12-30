@@ -32,17 +32,16 @@ Full gate (dead lint, theme CSS regen) and module map: [AGENTS.md](AGENTS.md).
 - **Detail, alerts, search:** `/servers/{id}` (facts, priority + tag/main-tag editor, charts, services/disks; offline `Last known`; missing id `404`), `/alerts` (severity/priority/kind facets + shape legend), `/search`, JSON `/api/summary` and `/api/search`.
 - **Design reference (`/design`):** tokens and component specimens.
 
-## Publish on GitHub Pages (`gh-pages` branch)
+## Publish on GitHub Pages (`docs/` on `main`)
 
 ```sh
-./build-site.sh             # clean static build into ../site (gitignored on main)
-./build-site.sh --publish   # also push ../site contents to gh-pages branch root
+./build-site.sh             # clean static build into ../docs (tracked on main)
 ```
-Pages settings: deploy from branch `gh-pages`, folder `/` → `https://<owner>.github.io/<repo>/`. `docs/` on `main` is removed. Only publish when user asks.
+Pages settings: deploy from branch `main`, folder `/docs` → `https://<owner>.github.io/<repo>/`. Commit and push `docs/` to publish. Only publish when user asks.
 
 Exporter (`src/tools/site_gen.blood`, pure Blood via `http.TestReq` + `http.call_req`, no sockets) runs the real app in-process, writes main pages, theme variants, all server pages, top filter links, `404.html`, `.nojekyll`, `api/summary.json` and `static/` assets (incl. `icon_names()` SVGs), rewrites URLs relative, converts POST forms to safe non-submitting GET forms, adds CSP meta and ships zero `<script>`.
 
-| Feature | Pages (`gh-pages`) | Live server |
+| Feature | Pages (`docs/`) | Live server |
 | --- | --- | --- |
 | Navigation, detail pages, pre-rendered filter/theme links | Yes | Yes |
 | `<details>`, `[popover]`, drawer | Yes | Yes |
@@ -50,4 +49,4 @@ Exporter (`src/tools/site_gen.blood`, pure Blood via `http.TestReq` + `http.call
 | Arbitrary search/filter submit | Pre-rendered base page (query strings ignored) | Full server filtering |
 | Priority/tag edits, reset | Disabled safely | Local SQLite-backed `303` updates (`/reset` restores seed) |
 
-Re-run `./build-site.sh --publish` when publishing UI changes.
+Re-run `./build-site.sh` after UI changes, then commit `docs/` when publishing.

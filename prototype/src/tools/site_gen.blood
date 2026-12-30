@@ -38,13 +38,14 @@ priv fn canonical_url(raw: str) -> str {
         let ck = a.0.cmp(b.0)
         if ck != .Equal { ck } else { a.1.cmp(b.1) }
     }}
-    let parts: Vec<str> = []
+    let kept: Vec<(str, str)> = []
     for pair in pairs {
         if pair.0 == "notice" || pair.0 == "open_dd" || pair.0 == "fq" { continue }
-        parts.push("${fleet.domain.url_encode(pair.0)}=${fleet.domain.url_encode(pair.1)}")
+        kept.push((pair.0.clone(), pair.1.clone()))
     }
-    if parts.len() == 0 { return path }
-    "${path}?${std.text.join(parts, "&")}"
+    if kept.len() == 0 { return path }
+    let u = html.Url.parse_local(path) ?? return path
+    u.with_query(kept).into_str()
 }
 
 priv fn query_part(cu: str) -> str {

@@ -10,7 +10,7 @@ pub fn hidden_input(mut b: html.Buffer, name: str, value: str) {
 }
 
 priv fn put_attrs(mut t: html.Tag, attrs: [(str, str)]) {
-    for a in attrs { t.attr(a.0.clone(), a.1.clone()) }
+    for a in attrs { t.attr(a.0, a.1) }
 }
 
 /// Inline solid icon referencing a filled `.svg` file from `static/icons/` via SVG `<use>` (Heroicons `24/solid`).

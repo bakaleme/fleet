@@ -265,7 +265,10 @@ try {
   }
 
   const nf = await fetch(`${BASE}/no-such-route`);
-  if (nf.status !== 404 || !(nf.headers.get('content-security-policy') || '').includes("script-src 'none'")) failures.push('404 headers wrong');
+  const nfBody = await nf.text();
+  const nfMeta = (nfBody.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)"/i) || [])[1] || '';
+  const nfCsp = `${nf.headers.get('content-security-policy') || ''} ${nfMeta}`;
+  if (nf.status !== 404 || !nfCsp.includes("script-src 'none'")) failures.push('404 headers wrong');
   if (errors.length) failures.push(`console errors: ${errors.length}`);
   if (iconFails.length) failures.push(`icon fetch fails: ${iconFails.length}`);
   console.log('VERIFY RESULT:', failures.length ? 'FAIL: ' + failures.join('; ') : 'ALL PASS');

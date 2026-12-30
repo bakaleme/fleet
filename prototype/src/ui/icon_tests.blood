@@ -43,16 +43,16 @@ test "icon() emits safe static <use> references with inline fallback for unknown
             "pin", "plus", "reset", "search", "server", "sun", "tag",
         ]
     for name in names {
-        let b = http.HtmlBuf.new()
+        let b = html.Buffer.new()
         icon(mut b, name, "icon")
         let markup = b.finish().into_str()
-        assert markup.contains("<use href=\"/static/icons/${name}.svg\">")
+        assert markup.contains("<use href=\"/static/icons/${name}.svg\"/>")
         assert markup.contains("viewBox=\"0 0 24 24\"") && markup.contains("fill=\"currentColor\"") && !markup.contains("stroke=")
         assert markup.contains("aria-hidden=\"true\"")
         assert !markup.contains("style=") && !markup.contains("<script")
     }
     // Unknown / hostile names never become URLs or tags
-    let b2 = http.HtmlBuf.new()
+    let b2 = html.Buffer.new()
     icon(mut b2, "><script>alert(1)</script>", "icon")
     let m2 = b2.finish().into_str()
     assert m2.contains("<circle") && !m2.contains("<use") && !m2.contains("<script")

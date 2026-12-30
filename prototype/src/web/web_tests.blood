@@ -21,7 +21,7 @@ fn location_of(res: http.TestRes) -> str {
 }
 
 fn find_from(s: str, needle: str, from: u64) -> u64 {
-    let tail = s[from..s.len()]
+    let tail: view str = s[from..s.len()]
     let off = tail.find(needle) ?? tail.len()
     if off == tail.len() { s.len() } else { from + off }
 }
@@ -109,6 +109,15 @@ test "sidebar has filter switch and independent server disclosures without group
 
         let by_pri = body_of(get("/servers?group=priority"))
         assert by_pri.contains("P1 · Critical")
+        assert by_pri.contains("P2 · Medium") && by_pri.contains("P3 · Low") && by_pri.contains("P4 · Unknown")
+        assert by_pri.contains("title=\"6 open issues\">6 open")
+        assert by_pri.contains("title=\"1 open issue\">1 open")
+        assert by_pri.contains("title=\"0 servers\">0")
+
+        let by_tag = body_of(get("/servers?group=tag"))
+        assert by_tag.contains("#Production") && by_tag.contains("#Core")
+        assert !by_tag.contains("#Data") && !by_tag.contains("#Web") && !by_tag.contains("#Identity")
+        assert !by_tag.contains("#Storage") && !by_tag.contains("#Monitoring") && !by_tag.contains("#Lab")
     }
 }
 
@@ -128,7 +137,7 @@ test "only main Filters block collapses and inner filter groups are static" {
         let start = html.find("aria-label=\"Filters\"") ?? 0
         let end = find_from(html, "</aside>", start)
         let rail = html[start..end]
-        assert rail.contains("class=\"filter-collapse\" open=\"open\"")
+        assert rail.contains("class=\"filter-collapse\"") && !rail.contains("class=\"filter-collapse\" open")
         assert !rail.contains("class=\"f-section\"")
         assert count_sub(rail, "class=\"f-group\"") == 2
     }
@@ -165,11 +174,16 @@ test "Server checklist dropdown supports type-and-check flow via GET forms" {
         assert typed.contains("<details class=\"filter-dd filter-dd-native\" open=\"open\">")
         let i_input = typed.find("id=\"fq-input-server\"") ?? 0
         let i0 = find_from(typed, "class=\"filter-dd-list\"", i_input)
-        let i1 = find_from(typed, "class=\"filter-dd-foot\"", i0)
+        let i1 = find_from(typed, "</details>", i0)
+        let i_apply = find_from(typed, "class=\"dd-apply-row\"", i_input)
+        assert i_apply > i_input && i_apply < i0 // Apply selection sits above list
         let list_html = typed[i0..i1]
-        assert count_sub(list_html, "name=\"server\" value=") == 1
+        assert count_sub(list_html, "type=\"checkbox\" name=\"server\"") == 1
         assert list_html.contains("name=\"server\" value=\"srv-sql01\"")
         assert !list_html.contains("form=")
+        // Selected srv-dc01 outside fq="sql" shown checkboxes is kept via hidden keeper in main form
+        let keeper_html = typed[i_apply..i0]
+        assert keeper_html.contains("<input type=\"hidden\" name=\"server\" value=\"srv-dc01\">")
         assert typed.contains("<input type=\"hidden\" name=\"server\" value=\"srv-dc01\">")
     }
 }
@@ -328,7 +342,7 @@ test "offline server detail presents honest stale and unreachable labels" {
         assert html.contains("Unreachable")
         assert html.contains("was: Running")
         assert html.contains("stat-figure-value is-stale")
-        assert html.contains("No telemetry while offline")
+        assert html.contains("No live telemetry")
         assert !html.contains(">0%</")
     }
 }
@@ -339,6 +353,9 @@ test "alerts page renders all 10 unframed alert boxes and valid severity facets"
         assert count_sub(html, "class=\"alert-box ") == 10
         assert html.contains("Priority P1")
         assert !html.contains("P1 · Critical priority")
+        assert html.contains("Open server →")
+        assert html.contains("aria-label=\"Open WIN-SQL01\"")
+        assert html.contains("title=\"Open WIN-SQL01\"")
     }
 }
 
@@ -454,7 +471,7 @@ test "solid shape family circle square triangle question renders with labels and
         let ov = body_of(get("/overview"))
         assert ov.contains("shape-triangle") && ov.contains("shape-square")
         assert off.contains("status-label muted") && off.contains("shape-question")
-        assert ov.contains("all-online-tag") && ov.contains("shape-circle")
+        assert ov.contains("shape-circle") && !ov.contains("all-online-tag")
         assert ov.contains("1 offline") && ov.contains("1 degraded")
     }
 }
@@ -474,6 +491,13 @@ test "dev fixture switch is off by default and never renders toggle even with da
         assert proto_route.status == 404
         let proto_css = get("/static/proto-picker.css")
         assert proto_css.status == 404
+        // bd/gh prototype params are ignored with dev switch env off; Stacks & current GH render
+        let bdres = get("/overview?bd=b1&gh=g1&data=worst&theme=crimson-light")
+        assert bdres.status == 200
+        let bdb = body_of(bdres)
+        assert !bdb.contains("hz-dev-bar") && !bdb.contains("data-switch")
+        assert bdb.contains("ib-stack-list") && bdb.contains("ghm-list")
+        assert bdb.contains("data: crimson-light") || bdb.contains("theme=crimson-light") || bdb.contains("crimson-light.css")
     }
 }
 
@@ -486,12 +510,31 @@ test "overview KPI rail renders 8 crimson MiniBars tiles with clear trend semant
         assert count_sub(html, "avg among 8 reachable") >= 2
         assert html.contains("class=\"pp-unit\"")
         assert html.contains("class=\"kpi-rail-note\"")
-        assert html.contains("preserveAspectRatio=\"none\"")
-        assert html.contains("5 online · 3 degraded · 2 offline")
-        assert html.contains("7 critical · 3 warning · 0 info")
+        assert html.contains("preserveAspectRatio=\"xMaxYMax slice\"")
+        assert html.contains("kpi-sub-parts")
+        assert html.contains(" online</span>") && html.contains(" degraded</span>") && html.contains(" offline</span>")
+        assert html.contains(" critical</span>") && html.contains(" warning</span>") && html.contains(" info</span>")
+        assert !html.contains("kpi-sub-l")
+        assert html.contains("kpi-sub-ic shape-circle") && html.contains("kpi-sub-ic shape-square") && html.contains("kpi-sub-ic shape-triangle")
         assert !html.contains("mini-cat-bars") && !html.contains("kpi-tile is-selected")
     }
 }
+test "overview empty fleet uses em dash for undefined ratios and zero-capacity sublines" {
+    let fl = fleet.domain.dev_fleet("empty")
+    let html = fleet.ui.overview_page(fl, [], fleet.domain.Filter {}, false).into_str()
+    assert html.contains("class=\"kpi-rail\"")
+    assert count_sub(html, "class=\"kpi-tile\"") == 8
+    assert count_sub(html, "class=\"kpi-val is-stale\"") == 7
+    assert !html.contains("class=\"denom\">/ 0<")
+    assert !html.contains("0 GB of 0 GB")
+    assert !html.contains("avg among 0 reachable")
+    assert html.contains("No servers in fleet")
+    assert html.contains("No active alerts")
+    assert html.contains("No services monitored")
+    assert html.contains("No disks monitored")
+    assert html.contains("No disk capacity")
+}
+
 test "overview drops filler cards and shared-scale issue bars link counts accurately" {
     provide { std.sys.Host, fleet.store.FleetStore.InMemory, fleet.web.FleetApp } {
         let html = body_of(get("/overview"))
@@ -502,16 +545,19 @@ test "overview drops filler cards and shared-scale issue bars link counts accura
 
         let ib_pos = html.find("class=\"ib-stack-list\"") ?? 0
         let ib_html = html[ib_pos..html.len()].clone()
-        assert !ib_html.contains("href=\"/servers?status=online\"")
         assert !ib_html.contains("ib-stack-seg ok") && !ib_html.contains("ib-stack-seg healthy")
+        assert !ib_html.contains("ib-count-sec") && !ib_html.contains("ib-scale-axis")
 
         let checks: Vec<(str, u64)> = [
             ("/servers?status=offline", 2),
             ("/servers?status=warning", 3),
+            ("/servers?status=online", 5),
             ("/services?status=stopped", 4),
             ("/services?status=paused", 1),
+            ("/services?status=running", 35),
             ("/disks?level=critical", 2),
             ("/disks?level=warning", 4),
+            ("/disks?level=healthy", 18),
         ]
         for chk in checks {
             assert html.contains("href=\"${chk.0}\"")
@@ -521,28 +567,59 @@ test "overview drops filler cards and shared-scale issue bars link counts accura
     }
 }
 
-test "overview issue bars use group-share scale and group health bars sum to 100 percent" {
+test "overview issue bars use group-share scale and group health matrix shows state blocks" {
     provide { std.sys.Host, fleet.store.FleetStore.InMemory, fleet.web.FleetApp } {
         let html = body_of(get("/overview"))
-        assert count_sub(html, "<a class=\"ib-stack-chip ") == 6
-        // Share of group scale: Offline 1/10 -> 10%, Degraded 4/10 -> 40%, Paused 1/40 -> 3%, Critical 2/24 -> 8%, Warning 4/24 -> 17%
-        assert html.contains("bar = % of group") && !html.contains("max bar =")
+        assert count_sub(html, "<a class=\"ib-stack-chip ") == 9
+        // Share of group scale: Offline 2/10 -> 20%, Degraded 3/10 -> 30%, Paused 1/40 -> 3%, Critical 2/24 -> 8%, Warning 4/24 -> 17%
+        assert html.contains("track = remaining") && !html.contains("max bar =")
         assert html.contains("ib-stack-seg crit bw-p20") && html.contains("ib-stack-seg warn bw-p30")
         assert html.contains("ib-stack-seg warn bw-p3") && html.contains("ib-stack-seg crit bw-p8") && html.contains("ib-stack-seg warn bw-p17")
         assert html.contains("ib-stack-pct\">30%</strong>") && html.contains("ib-stack-n\">4</span>")
 
-        // Group health: 100% composition bars and All online status label (status B grey/white)
-        let gh_pos = html.find("class=\"group-health-grid\"") ?? 0
+        // Group health and Top repeat issue servers are native collapsed disclosures,
+        // stacked below the triage grid and above the CPU/RAM charts.
+        assert html.contains("<details class=\"panel ov-group-strip\">")
+        assert !html.contains("ov-group-strip\" open")
+        assert html.contains("<details class=\"panel ov-repeats\">")
+        assert !html.contains("ov-repeats\" open")
+        assert !html.contains("ib-rep-head") && !html.contains("Last 7 days</span>")
+        let stack_pos = html.find("class=\"ib-stack-list\"") ?? 0
+        let strip_pos = html.find("class=\"panel ov-group-strip\"") ?? 0
+        let rep_pos = html.find("class=\"panel ov-repeats\"") ?? 0
+        let charts_pos = html.find("class=\"chart-cols ov-charts\"") ?? 0
+        assert stack_pos > 0 && strip_pos > stack_pos && rep_pos > strip_pos && charts_pos > rep_pos
+        assert html.contains("Top repeat issue servers")
+        assert html.contains("Servers with the most issues in the last 7 days")
+        assert html.contains("Servers with no issue for 7 days drop out of this list.")
+
+        // Group health: State Matrix with fixed Offline / Degraded / Online columns,
+        // pure-CSS All groups / Issues tabs, and counts matching group summaries.
+        let gh_pos = html.find("class=\"ghm-list\"") ?? 0
         let gh_end = html.find("class=\"gh-foot\"") ?? html.len()
         let gh_html = html[gh_pos..gh_end].clone()
-        assert !gh_html.contains("gh-unit")
-        // All-online groups show a circle icon beside All online label and a full ok bar
-        assert gh_html.contains("all-online-tag") && gh_html.contains("gh-seg ok")
-        assert !gh_html.contains("bar-void")
-        assert !gh_html.contains("status-label muted")
-        assert count_sub(gh_html, "class=\"gh-meter\"") >= 1
-        assert gh_html.contains("All online")
-        // Group cards ordered worst-first
+        assert gh_html.contains("ghm-thead") && gh_html.contains(">Offline</span>") && gh_html.contains(">Degraded</span>") && gh_html.contains(">Online</span>")
+        assert html.contains("ghm-tabs") && html.contains("All groups") && html.contains("Issues")
+        // Group health defaults to the Issues tab, not All groups
+        assert html.contains("id=\"ghm-tab-iss\" checked=\"checked\"")
+        assert !html.contains("id=\"ghm-tab-all\" checked")
+        // All-groups pane renders all 8 rows; Issues pane renders only the 4 groups with issues
+        assert count_sub(html, "class=\"ghm-row\"") == 12 && count_sub(html, "class=\"ghm-pane\"") == 2
+        // Non-zero states are drill links, zero states stay plain text
+        assert gh_html.contains("class=\"ghm-blk is-crit\"")
+        assert gh_html.contains("class=\"ghm-blk is-warn\"")
+        assert gh_html.contains("class=\"ghm-blk is-zero\"")
+        assert gh_html.contains("ghm-blk is-zero")
+        assert gh_html.contains("ghm-zero") && gh_html.contains(">—<")
+        assert gh_html.contains("shape-triangle") && gh_html.contains("shape-square") && gh_html.contains("shape-circle")
+        // Storage: 1 offline, 1 degraded, 0/2 online
+        let p_storage = gh_html.find(">Storage<") ?? 99999
+        assert p_storage < 99999
+        let storage_tail = gh_html[p_storage..gh_html.len()].clone()
+        let s_next = storage_tail.find("class=\"ghm-row\"") ?? storage_tail.len()
+        let storage_row = storage_tail[..s_next].clone()
+        assert storage_row.contains("shape-triangle") && storage_row.contains("shape-square") && storage_row.contains("0/2")
+        // Rows ordered worst-first (Edge offline -> Lab healthy)
         let p_edge = gh_html.find(">Edge<") ?? 99999
         let p_lab = gh_html.find(">Lab<") ?? 0
         assert p_edge < p_lab
@@ -680,7 +757,7 @@ test "pin button POST /main-tag/set pins main tag like normal tag workflow with 
         let c_code = fleet.store.FleetStore.set_main_tag("srv-dc01", "Finance")
         assert c_code == "main_added"
         assert count_sub(body_of(get("/servers?sgroup=Finance")), "<tr class=\"row-hover") == 1
-        assert body_of(get("/groups")).contains(">Finance</a>")
+        assert body_of(get("/groups")).contains("sgroup=Finance")
     }
 }
 
@@ -712,8 +789,8 @@ test "blood original identity, hatch bars, underline tabs and monochrome status 
         let ov = body_of(ov_res)
         assert ov.contains("class=\"brand-mark\"") && ov.contains("FLEET")
         assert !ov.contains("id=\"bs-ink\"")
-        assert ov.contains("bar-track") && ov.contains("ib-stack-bar") && !ov.contains("bar-void")
-        assert ov.contains("gh-seg ok bw-p100")
+        assert ov.contains("ib-stack-bar") && !ov.contains("bar-void")
+        assert ov.contains("ghm-row") && ov.contains("ghm-blk is-crit")
         assert ov.contains("ib-stack-seg crit") && ov.contains("bw-p")
         assert !ov.contains("ib-svg") && !ov.contains("gh-meter-svg")
         assert !ov.contains(" href=\"/editor\"")
@@ -763,4 +840,63 @@ test "break-ui HTTP regressions: scoped priority updates, no ghost filters, styl
         let r_good = post_form("/priorities/set", "kind=services&id=svc-sql01-agent&server_id=srv-sql01&priority=P4&return=/servers")
         assert location_of(r_good).contains("notice=saved")
     }
+}
+
+
+test "priority POST without server_id on services/disks is rejected without mutating" {
+    provide { std.sys.Host, fleet.store.FleetStore.InMemory, fleet.web.FleetApp } {
+        let before = fleet.store.FleetStore.snapshot()
+        let r1 = post_form("/priorities/set", "kind=services&id=svc-sql01-agent&priority=P4&return=%2Fservices")
+        assert r1.status == 303u16
+        assert location_of(r1).contains("notice=not_found")
+        let after1 = fleet.store.FleetStore.snapshot()
+        for i in 0..before.services.len() {
+            assert after1.services[i].priority == before.services[i].priority
+        }
+        let did = fleet.domain.url_encode(before.disks[0].id)
+        let r2 = post_form("/priorities/set", "kind=disks&id=${did}&priority=P4&return=%2Fdisks")
+        assert location_of(r2).contains("notice=not_found")
+        let after2 = fleet.store.FleetStore.snapshot()
+        for i in 0..before.disks.len() {
+            assert after2.disks[i].priority == before.disks[i].priority
+        }
+    }
+}
+
+
+test "detail table sorts are independent in URLs and preserve theme/group" {
+    provide { std.sys.Host, fleet.store.FleetStore.InMemory, fleet.web.FleetApp } {
+        let html = body_of(get("/servers/srv-sql01?theme=crimson-light&sort=name&dir=desc&dsort=usage&ddir=desc"))
+        let secs_s = html.find("id=\"services\"") ?? 0
+        let secs_d = html.find("id=\"disks\"") ?? 0
+        assert secs_d > secs_s
+        let svc_html = html[secs_s..secs_d]
+        let dsk_html = html[secs_d..html.len()]
+        assert svc_html.contains("aria-sort=\"descending\"") && dsk_html.contains("aria-sort=\"descending\"")
+        // Disks Usage sort href keeps Services sort=name and adds dsort, ending in #disks
+        let u_href_pos = find_from(dsk_html, "cw-usage", 0)
+        let slice_u = dsk_html[u_href_pos..(u_href_pos + 500)]
+        assert slice_u.contains("?sort=name") || slice_u.contains("amp;sort=name")
+        assert !slice_u.contains("?sort=usage") && !slice_u.contains("amp;sort=usage")
+        assert slice_u.contains("dsort=usage") && slice_u.contains("theme=crimson-light") && slice_u.contains("#disks")
+        // Services sort href keeps dsort=usage and ends in #services
+        let name_href_pos = find_from(svc_html, "cw-grow", 0)
+        let slice_s = svc_html[name_href_pos..(name_href_pos + 500)]
+        assert slice_s.contains("dsort=usage") && slice_s.contains("#services") && slice_s.contains("theme=crimson-light")
+    }
+}
+
+
+test "skip-to-pagination only renders when pager target exists" {
+    let many_fl = fleet.domain.dev_fleet("many")
+    assert many_fl.servers.len() > fleet.domain.PAGE_SIZE
+    let mp = fleet.domain.Filter { data_mode: "many", page: 1 }
+    let many_srv = fleet.ui.servers_page(many_fl, [], mp, false).into_str()
+    assert many_srv.contains("href=\"#pagination\"") && count_sub(many_srv, "id=\"pagination\"") == 1
+
+    let one_pg = fleet.ui.servers_page(fleet.domain.sample_fleet(), [], fleet.domain.Filter { page: 1 }, false).into_str()
+    assert !one_pg.contains("href=\"#pagination\"") && !one_pg.contains("id=\"pagination\"")
+
+    let ov = fleet.ui.overview_page(fleet.domain.sample_fleet(), fleet.domain.build_alerts(fleet.domain.sample_fleet()), fleet.domain.Filter { page: 1 }, false).into_str()
+    assert !ov.contains("href=\"#pagination\"") && !ov.contains("id=\"pagination\"")
 }

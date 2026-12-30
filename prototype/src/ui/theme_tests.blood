@@ -40,13 +40,9 @@ test "generated theme CSS on disk matches ui.tokens generator byte-for-byte" {
         assert count_occ(expected, "  --bg:") == 1 && count_occ(expected, "  --card:") == 1
         assert count_occ(expected, "  --fg:") == 1 && count_occ(expected, "  --crimson:") == 1
         let spec = theme_spec(id)
-        // Focus and quiet text meet official ui.tokens ContrastCheck floors via ThemeDraft.bake
-        let draft = ui.tokens.ThemeDraft.from_spec(ui.tokens.ThemeKey.from_spec(spec), spec)
-        let checks: [ui.tokens.ContrastCheck; 2] = [
-            ui.tokens.ContrastCheck.aa_large(ui.tokens.TOK_FOCUS, ui.tokens.TOK_SURFACE_BASE, ui.tokens.Surface.Canvas),
-            ui.tokens.ContrastCheck.aa(ui.tokens.TOK_INK_QUIET, ui.tokens.TOK_SURFACE_BASE, ui.tokens.Surface.Canvas),
-        ]
-        assert (try draft.bake([], checks)) is .Ok(_)
+        // Focus indicator meets AA large; quiet text meets AA on the base surface
+        assert ui.tokens.meets_aa_large(spec.focus, spec.tone_rgb(ui.tokens.Tone.Base))
+        assert ui.tokens.meets_aa(spec.ink_quiet, spec.tone_rgb(ui.tokens.Tone.Base))
         }
     }
 }

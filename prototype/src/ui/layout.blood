@@ -1,6 +1,6 @@
 /// Page shell, URL/query helpers and active-filter chips.
 ///
-/// Pure functions over `fleet.domain` values and `http.HtmlBuf`. The sidebar
+/// Pure functions over `fleet.domain` values and `html.Buffer`. The sidebar
 /// itself is an independent component in `sidebar.blood` (`render_sidebar`).
 namespace fleet.ui
 
@@ -17,6 +17,50 @@ fn join_repeated(pairs: Vec<(str, str)>, key: str) -> str {
     std.text.join(vals, ",")
 }
 
+fn sgroups_from_pairs(pairs: Vec<(str, str)>) -> Vec<str> {
+    let out: Vec<str> = []
+    for pair in pairs {
+        if pair.0 == "sgroup" {
+            let t: view str = std.text.trim_view(pair.1)
+            if t.len() == 0 { continue }
+            let owned = t.to_owned()
+            if !out.contains(owned) { out.push(move owned) }
+        }
+    }
+    out
+}
+
+pub fn data_qparam(f: fleet.domain.Filter) -> str {
+    if f.data_mode == "demo" { "" } else { f.data_mode.clone() }
+}
+
+fn url_base_only(u: str) -> str {
+    let qpos = u.find("?") ?? u.len()
+    let hpos = u.find("#") ?? u.len()
+    let cut = if qpos < hpos { qpos } else { hpos }
+    u[..cut].clone()
+}
+
+pub fn clear_filters_href(path: str, f: fleet.domain.Filter) -> str {
+    let cf = f.clone()
+    cf.q = ""
+    cf.status = ""
+    cf.priority = ""
+    cf.level = ""
+    cf.kind = ""
+    cf.sgroups = []
+    cf.server = ""
+    cf.tag = ""
+    cf.sort = ""
+    cf.dir = "asc"
+    cf.dsort = ""
+    cf.ddir = "asc"
+    cf.fq = ""
+    cf.open_dd = ""
+    cf.page = 1
+    filter_url(url_base_only(path), cf)
+}
+
 fn qget(pairs: Vec<(str, str)>, k: str) -> str {
     http.Form.get_cloned(pairs, k) ?? ""
 }
@@ -31,7 +75,7 @@ pub fn parse_filter(query: str) -> fleet.domain.Filter {
         priority: join_repeated(pairs, "priority"),
         level: join_repeated(pairs, "level"),
         kind: join_repeated(pairs, "kind"),
-        sgroup: join_repeated(pairs, "sgroup"),
+        sgroups: sgroups_from_pairs(pairs),
         server: join_repeated(pairs, "server"),
         tag: qget(pairs, "tag"),
         group: if group_raw == "priority" || group_raw == "tag" { group_raw } else { "group" },
@@ -41,18 +85,33 @@ pub fn parse_filter(query: str) -> fleet.domain.Filter {
         fq: qget(pairs, "fq"),
         open_dd: qget(pairs, "open_dd"),
         theme: normalize_theme(qget(pairs, "theme")),
+        page: if (std.num.parse_u64(qget(pairs, "page")) ?? 1u64) < 1 { 1u64 } else { std.num.parse_u64(qget(pairs, "page")) ?? 1u64 },
+        dsort: qget(pairs, "dsort"),
+        ddir: if qget(pairs, "ddir") == "desc" { "desc" } else { "asc" },
     }
 }
 
-pub fn build_href(path: str, pairs: Vec<(str, str)>) -> str {
-    let encoded: Vec<str> = []
+/// Appends non-empty query pairs to a local URL via `html.Url.with_query` (RFC 3986 percent encoding,
+/// inserts before any `#fragment`, preserves existing query params).
+pub fn with_query(path: str, pairs: Vec<(str, str)>) -> str {
+    let kept: Vec<(str, str)> = []
     for pair in pairs {
-        if pair.1.len() == 0 { continue }
-        encoded.push("${fleet.domain.url_encode(pair.0)}=${fleet.domain.url_encode(pair.1)}")
+        if pair.1.len() > 0 { kept.push((pair.0.clone(), pair.1.clone())) }
     }
-    if encoded.len() == 0 { return path.clone() }
-    let sep = if path.contains("?") { "&" } else { "?" }
-    "${path}${sep}${std.text.join(encoded, "&")}"
+    if kept.len() == 0 { return path.clone() }
+    let u = html.Url.parse_local(path) ?? return path.clone()
+    u.with_query(kept).into_str()
+}
+
+pub fn build_href(path: str, pairs: Vec<(str, str)>) -> str {
+    with_query(path, pairs)
+}
+
+/// Appends theme/data and extra query params to a URL while preserving any #fragment at the end.
+pub fn keep_url(path: str, f: fleet.domain.Filter, extra: Vec<(str, str)>) -> str {
+    let all_pairs: Vec<(str, str)> = [("theme", f.theme.clone()), ("data", data_qparam(f))]
+    for e in extra { all_pairs.push((e.0.clone(), e.1.clone())) }
+    with_query(path, all_pairs)
 }
 
 pub fn filter_url(path: str, f: fleet.domain.Filter) -> str {
@@ -63,26 +122,37 @@ pub fn return_url(path: str, f: fleet.domain.Filter) -> str {
     fleet.domain.safe_return(filter_url(path, f), path)
 }
 
-pub fn sort_url(path: str, f: fleet.domain.Filter, key: str, natural_dir: str) -> str {
-    // Strip any query/fragment on path: `f` already carries all active filters.
-    let qpos = path.find("?") ?? path.len()
-    let hpos = path.find("#") ?? path.len()
-    let cut = if qpos < hpos { qpos } else { hpos }
-    let base = path[..cut].clone()
+priv fn sort_url_to(path: str, frag: str, f: fleet.domain.Filter, key: str, natural_dir: str, disks: bool) -> str {
+    let base = url_base_only(path)
     let next = f.clone()
-    if f.sort == key || (f.sort.len() == 0 && key == "priority") {
+    next.page = 1
+    if disks {
+        if f.dsort == key || (f.dsort.len() == 0 && key == "priority") {
+            next.ddir = if f.ddir == "desc" { "asc" } else { "desc" }
+            next.dsort = key.clone()
+        } else {
+            next.dsort = key.clone()
+            next.ddir = natural_dir.clone()
+        }
+    } else if f.sort == key || (f.sort.len() == 0 && key == "priority") {
         next.dir = if f.dir == "desc" { "asc" } else { "desc" }
         next.sort = key.clone()
     } else {
         next.sort = key.clone()
         next.dir = natural_dir.clone()
     }
-    filter_url(base, next)
+    let u = filter_url(base, next)
+    if frag.len() > 0 { "${u}#${frag}" } else { u }
 }
 
-/// Hidden inputs that preserve non-filtered query fields inside a GET form.
-pub fn keep_inputs(mut b: http.HtmlBuf, f: fleet.domain.Filter, omit: str) {
-    let pairs = fleet.domain.filter_pairs(f, omit)
+pub fn sort_url(path: str, f: fleet.domain.Filter, key: str, natural_dir: str) -> str {
+    sort_url_to(path, "", f, key, natural_dir, false)
+}
+
+pub fn keep_inputs(mut b: html.Buffer, f: fleet.domain.Filter, omit: str) {
+    // Filter GET forms never carry page (filtering always starts at page 1).
+    let om = if omit.len() > 0 { "${omit},page" } else { "page" }
+    let pairs = fleet.domain.filter_pairs(f, om)
     for pair in pairs {
         hidden_input(mut b, pair.0, pair.1)
     }
@@ -101,18 +171,20 @@ pub fn notice_message(code: str) -> str {
     else if code == "main_set" { "Main tag updated. Server group updated." }
     else if code == "main_added" { "Main tag added and set as server group." }
     else if code == "main_unchanged" { "That tag is already the main tag." }
+    else if code == "simulated" { "Live sample tick applied. Metrics and charts refreshed." }
     else if code == "not_found" { "The requested item was not found." }
     else { "" }
 }
 
 fn notice_kind(code: str) -> str {
-    if code == "saved" || code == "reset" || code == "tag_added" || code == "tag_removed" || code == "main_set" || code == "main_added" { "ok" }
+    if code == "saved" || code == "reset" || code == "tag_added" || code == "tag_removed" || code == "main_set" || code == "main_added" || code == "simulated" { "ok" }
     else if code == "tag_duplicate" || code == "main_unchanged" { "info" }
     else if code == "tag_empty" || code == "tag_limit" || code == "tag_too_long" || code == "tag_invalid" { "warn" }
     else { "crit" }
 }
 
 fn chip_label(path: str, facet: str, val: str, fl: fleet.domain.Fleet) -> str {
+    if facet == "sgroup" { return val.clone() }
     if facet == "server" {
         let n = fleet.domain.server_name_for(fl, val)
         if n.len() > 0 { return n } else { return val.clone() }
@@ -133,6 +205,7 @@ fn chip_label(path: str, facet: str, val: str, fl: fleet.domain.Fleet) -> str {
         if val == "info" { return "Info" }
     }
     if facet == "level" {
+        if val == "unknown" { return "Unknown" }
         if val == "healthy" { return "Healthy" }
         if val == "warning" { return "Warning ${fleet.domain.DISK_WARNING}–${fleet.domain.DISK_CRITICAL - 1}%" }
         if val == "critical" { return "Critical ≥${fleet.domain.DISK_CRITICAL}%" }
@@ -145,7 +218,7 @@ fn chip_label(path: str, facet: str, val: str, fl: fleet.domain.Fleet) -> str {
     val.clone()
 }
 
-fn csv_chip_group(mut b: http.HtmlBuf, path: str, f: fleet.domain.Filter, facet: str, selected: str, fl: fleet.domain.Fleet) {
+fn csv_chip_group(mut b: html.Buffer, path: str, f: fleet.domain.Filter, facet: str, selected: str, fl: fleet.domain.Fleet) {
     let clean = fleet.domain.csv_clean(selected)
     if clean.len() == 0 { return }
     for val in clean.split(",") {
@@ -153,29 +226,87 @@ fn csv_chip_group(mut b: http.HtmlBuf, path: str, f: fleet.domain.Filter, facet:
         if v.len() == 0 { continue }
         let next = f.clone()
         let toggled = fleet.domain.csv_toggle(clean, v)
+        next.page = 1
         if facet == "status" { next.status = toggled }
         else if facet == "priority" { next.priority = toggled }
         else if facet == "level" { next.level = toggled }
         else if facet == "kind" { next.kind = toggled }
-        else if facet == "sgroup" { next.sgroup = toggled }
         else if facet == "server" { next.server = toggled }
         let lbl = chip_label(path, facet, v, fl)
         b.open("a", [("class", "active-chip"), ("href", filter_url(path, next)), ("title", "Remove filter"), ("aria-label", "Remove filter ${lbl}")])
-        b.elem("span", [], lbl)
-        b.elem("span", [("class", "x"), ("aria-hidden", "true")], "×")
+        b.element("span", [], lbl)
+        b.element("span", [("class", "x"), ("aria-hidden", "true")], "×")
         b.close("a")
     }
 }
 
-pub fn filter_chips(mut b: http.HtmlBuf, path: str, f: fleet.domain.Filter, facets: str, fl: fleet.domain.Fleet) {
+fn sgroup_chip_group(mut b: html.Buffer, path: str, f: fleet.domain.Filter, selected: [str], fl: fleet.domain.Fleet) {
+    for gv in selected {
+        let next = f.clone()
+        next.sgroups = fleet.domain.sgroup_toggle_list(selected, gv)
+        next.page = 1
+        let lbl = chip_label(path, "sgroup", gv, fl)
+        b.open("a", [("class", "active-chip"), ("href", filter_url(path, next)), ("title", "Remove filter"), ("aria-label", "Remove filter ${lbl}")])
+        b.element("span", [], lbl)
+        b.element("span", [("class", "x"), ("aria-hidden", "true")], "×")
+        b.close("a")
+    }
+}
+
+pub fn pagination_bar(mut b: html.Buffer, path: str, f: fleet.domain.Filter, cur_page: u64, total_pages: u64, total_count: u64 = 0) {
+    if total_pages <= 1 { return }
+    b.open("nav", [("class", "pager"), ("id", "pagination"), ("aria-label", "Pagination")])
+    b.open("div", [("class", "pager-links")])
+    if cur_page > 1 {
+        let pf = f.clone()
+        pf.page = cur_page - 1
+        b.open("a", [("class", "pager-btn"), ("href", filter_url(path, pf)), ("rel", "prev")])
+        b.text("← Prev")
+        b.close("a")
+    } else {
+        b.element("span", [("class", "pager-btn is-disabled"), ("aria-disabled", "true")], "← Prev")
+    }
+    let p_from = if cur_page > 2 { cur_page - 2 } else { 1u64 }
+    let p_to = if cur_page + 2 < total_pages { cur_page + 2 } else { total_pages }
+    for p in p_from..(p_to + 1) {
+        if p == cur_page {
+            b.element("span", [("class", "pager-btn is-on"), ("aria-current", "page")], "${p}")
+        } else {
+            let pf = f.clone()
+            pf.page = p
+            b.open("a", [("class", "pager-btn"), ("href", filter_url(path, pf)), ("aria-label", "Page ${p}")])
+            b.text("${p}")
+            b.close("a")
+        }
+    }
+    if cur_page < total_pages {
+        let pf = f.clone()
+        pf.page = cur_page + 1
+        b.open("a", [("class", "pager-btn"), ("href", filter_url(path, pf)), ("rel", "next")])
+        b.text("Next →")
+        b.close("a")
+    } else {
+        b.element("span", [("class", "pager-btn is-disabled"), ("aria-disabled", "true")], "Next →")
+    }
+    b.close("div")
+    let page_size: u64 = 100
+    let from_n = if cur_page > 1 { (cur_page - 1) * page_size + 1 } else { 1u64 }
+    let last = if total_count > 0 { total_count } else { total_pages * page_size }
+    let to_n = if cur_page * page_size < last { cur_page * page_size } else { last }
+    b.element("span", [("class", "pager-info muted")], "Page ${cur_page} of ${total_pages} · showing ${from_n}–${to_n}")
+    b.close("nav")
+}
+
+pub fn filter_chips(mut b: html.Buffer, path: str, f: fleet.domain.Filter, facets: str, fl: fleet.domain.Fleet) {
     if !fleet.domain.has_active_filters(f) { return }
     b.open("div", [("class", "active-chips")])
     if f.q.trim().len() > 0 {
         let next = f.clone()
         next.q = ""
+        next.page = 1
         b.open("a", [("class", "active-chip"), ("href", filter_url(path, next)), ("title", "Clear search query"), ("aria-label", "Clear search query ${f.q}")])
-        b.elem("span", [], "Search: ${f.q}")
-        b.elem("span", [("class", "x"), ("aria-hidden", "true")], "×")
+        b.element("span", [], "Search: ${f.q}")
+        b.element("span", [("class", "x"), ("aria-hidden", "true")], "×")
         b.close("a")
     }
     for facet in facets.split(",") {
@@ -184,25 +315,26 @@ pub fn filter_chips(mut b: http.HtmlBuf, path: str, f: fleet.domain.Filter, face
         else if fk == "priority" { csv_chip_group(mut b, path, f, fk, f.priority, fl) }
         else if fk == "level" { csv_chip_group(mut b, path, f, fk, f.level, fl) }
         else if fk == "kind" { csv_chip_group(mut b, path, f, fk, f.kind, fl) }
-        else if fk == "sgroup" { csv_chip_group(mut b, path, f, fk, f.sgroup, fl) }
+        else if fk == "sgroup" { sgroup_chip_group(mut b, path, f, f.sgroups, fl) }
         else if fk == "server" { csv_chip_group(mut b, path, f, fk, f.server, fl) }
     }
     if f.tag.trim().len() > 0 {
         let next = f.clone()
         next.tag = ""
+        next.page = 1
         b.open("a", [("class", "active-chip"), ("href", filter_url(path, next)), ("title", "Remove tag filter"), ("aria-label", "Remove tag filter ${f.tag}")])
-        b.elem("span", [], "#${f.tag}")
-        b.elem("span", [("class", "x"), ("aria-hidden", "true")], "×")
+        b.element("span", [], "#${f.tag}")
+        b.element("span", [("class", "x"), ("aria-hidden", "true")], "×")
         b.close("a")
     }
-    b.open("a", [("href", path.clone()), ("class", "link-btn clear-all-link")])
+    b.open("a", [("href", clear_filters_href(path, f)), ("class", "link-btn clear-all-link")])
     icon(mut b, "reset", "icon clear-ic")
     b.text("Clear all")
     b.close("a")
     b.close("div")
 }
 
-pub fn shell(
+priv fn shell(
     title: str,
     section_label: str,
     section_href: str,
@@ -214,22 +346,23 @@ pub fn shell(
     active_nav: str,
     active_server: str,
     has_custom: bool,
-    body: http.SafeHtml,
-) -> http.SafeHtml {
-    let b = http.HtmlBuf.with_capacity(98304)
-    b.raw("<!doctype html>")
+    body: html.Html,
+    has_pager: bool = false,
+) -> html.Html {
+    let b = html.Buffer.with_capacity(98304)
+    b.doctype()
     b.open("html", [("lang", "en")])
     b.open("head", [])
-    b.void_elem("meta", [("charset", "utf-8")])
-    b.void_elem("meta", [("name", "viewport"), ("content", "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content")])
-    b.void_elem("meta", [("name", "theme-color"), ("content", theme_meta_color(f.theme))])
-    b.void_elem("meta", [("name", "color-scheme"), ("content", theme_scheme(f.theme))])
-    b.elem("title", [], title)
-    b.void_elem("link", [("rel", "icon"), ("href", "/static/favicon.svg"), ("type", "image/svg+xml")])
-    b.void_elem("link", [("rel", "preload"), ("href", "/static/fonts/openmono-kinky-400.woff2"), ("as", "font"), ("type", "font/woff2"), ("crossorigin", "anonymous")])
-    b.void_elem("link", [("rel", "preload"), ("href", "/static/fonts/anton.woff2"), ("as", "font"), ("type", "font/woff2"), ("crossorigin", "anonymous")])
-    b.void_elem("link", [("rel", "stylesheet"), ("href", "/static/styles.css")])
-    b.void_elem("link", [("rel", "stylesheet"), ("href", theme_css_href(f.theme))])
+    b.void_element("meta", [("charset", "utf-8")])
+    b.void_element("meta", [("name", "viewport"), ("content", "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content")])
+    b.void_element("meta", [("name", "theme-color"), ("content", theme_meta_color(f.theme))])
+    b.void_element("meta", [("name", "color-scheme"), ("content", theme_scheme(f.theme))])
+    b.element("title", [], title)
+    b.void_element("link", [("rel", "icon"), ("href", "/static/favicon.svg"), ("type", "image/svg+xml")])
+    b.void_element("link", [("rel", "preload"), ("href", "/static/fonts/openmono-kinky-400.woff2"), ("as", "font"), ("type", "font/woff2"), ("crossorigin", "anonymous")])
+    b.void_element("link", [("rel", "preload"), ("href", "/static/fonts/anton.woff2"), ("as", "font"), ("type", "font/woff2"), ("crossorigin", "anonymous")])
+    b.void_element("link", [("rel", "stylesheet"), ("href", "/static/styles.css")])
+    b.void_element("link", [("rel", "stylesheet"), ("href", theme_css_href(f.theme))])
     b.close("head")
 
     b.open("body", [])
@@ -237,33 +370,34 @@ pub fn shell(
     b.open("a", [("class", "skip-link"), ("href", "#main-content")])
     b.text("Skip to content")
     b.close("a")
-    b.void_elem("input", [("type", "checkbox"), ("id", "nav-toggle"), ("class", "nav-checkbox"), ("aria-label", "Toggle navigation")])
-    b.open("label", [("for", "nav-toggle"), ("class", "nav-overlay"), ("aria-label", "Close navigation")])
+    b.void_element("input", [("type", "checkbox"), ("id", "nav-toggle"), ("class", "nav-checkbox"), ("aria-label", "Toggle navigation")])
+    b.open("label", [("for", "nav-toggle"), ("class", "nav-overlay"), ("aria-hidden", "true")])
     b.close("label")
 
     b.open("div", [("class", "app-shell")])
-    render_sidebar(mut b, fl, alerts.len(), active_nav, active_server, f, path, has_custom)
+    render_sidebar(mut b, fl, alerts, active_nav, active_server, f, path, has_custom)
 
     b.open("div", [("class", "main-col")])
     b.open("header", [("class", "topbar")])
-    b.open("label", [("for", "nav-toggle"), ("class", "btn btn-outline btn-sm menu-btn"), ("aria-label", "Toggle navigation")])
+    b.open("label", [("for", "nav-toggle"), ("class", "btn btn-outline btn-sm menu-btn"), ("aria-hidden", "true")])
     icon(mut b, "menu", "icon")
     b.close("label")
     b.open("nav", [("class", "crumb"), ("aria-label", "Breadcrumb")])
-    let home_href = build_href("/overview", [("theme", f.theme.clone())])
+    let dq = data_qparam(f)
+    let home_href = build_href("/overview", [("theme", f.theme.clone()), ("data", dq.clone())])
     b.open("a", [("href", home_href)])
     b.text("Fleet")
     b.close("a")
     if section_label.len() > 0 {
-        b.elem("span", [("class", "sep"), ("aria-hidden", "true")], "/")
+        b.element("span", [("class", "sep"), ("aria-hidden", "true")], "/")
         if leaf.len() > 0 {
-            b.open("a", [("href", section_href.clone())])
+            b.open("a", [("href", build_href(section_href, [("theme", f.theme.clone()), ("data", dq.clone())]))])
             b.text(section_label)
             b.close("a")
-            b.elem("span", [("class", "sep"), ("aria-hidden", "true")], "/")
-            b.elem("span", [("aria-current", "page")], leaf)
+            b.element("span", [("class", "sep"), ("aria-hidden", "true")], "/")
+            b.element("span", [("aria-current", "page"), ("title", leaf.clone())], leaf)
         } else {
-            b.elem("span", [("aria-current", "page")], section_label)
+            b.element("span", [("aria-current", "page"), ("title", section_label.clone())], section_label)
         }
     }
     b.close("nav")
@@ -272,8 +406,9 @@ pub fn shell(
     b.open("form", [("method", "get"), ("action", "/search"), ("class", "top-search"), ("role", "search")])
     icon(mut b, "search", "ts-icon")
     let q_val = if path == "/search" { f.q.clone() } else { "" }
-    b.void_elem("input", [("type", "search"), ("name", "q"), ("value", q_val), ("class", "ts-input"), ("placeholder", "Search fleet…"), ("aria-label", "Search fleet"), ("autocomplete", "off"), ("autocapitalize", "none"), ("enterkeyhint", "search")])
-    if f.theme.len() > 0 { hidden_input(mut b, "theme", f.theme.clone()) }
+    b.void_element("input", [("type", "search"), ("name", "q"), ("value", q_val), ("class", "ts-input"), ("placeholder", "Search fleet…"), ("aria-label", "Search fleet"), ("autocomplete", "off"), ("autocapitalize", "none"), ("autocorrect", "off"), ("spellcheck", "false"), ("enterkeyhint", "search")])
+    if f.theme.len() > 0 { hidden_input(mut b, "theme", f.theme) }
+    if dq.len() > 0 { hidden_input(mut b, "data", dq) }
     b.close("form")
 
     b.open("div", [("class", "topbar-right")])
@@ -282,7 +417,7 @@ pub fn shell(
     b.open("details", [("class", "theme-switch")])
     b.open("summary", [("class", "btn btn-outline btn-sm theme-btn"), ("aria-label", "Switch color theme")])
     icon(mut b, "sun", "icon")
-    b.elem("span", [("class", "theme-btn-label")], "Theme")
+    b.element("span", [("class", "theme-btn-label")], "Theme")
     b.close("summary")
     b.open("div", [("class", "theme-menu"), ("role", "group"), ("aria-label", "Color themes")])
     for choice in theme_choices() {
@@ -298,7 +433,7 @@ pub fn shell(
         b.open("a", tattrs)
         b.open("span", [("class", "theme-swatch sw-${choice}"), ("aria-hidden", "true")])
         b.close("span")
-        b.elem("span", [("class", "theme-item-label")], theme_label(choice))
+        b.element("span", [("class", "theme-item-label")], theme_label(choice))
         if is_active {
             icon(mut b, "check", "icon")
         }
@@ -306,7 +441,7 @@ pub fn shell(
     }
     b.close("div")
     b.close("details")
-    b.open("a", [("class", "pill"), ("href", "/api/summary"), ("aria-label", "Summary JSON")])
+    b.open("a", [("class", "pill"), ("href", build_href("/api/summary", [("data", dq.clone())])), ("aria-label", "Summary JSON")])
     icon(mut b, "code", "icon")
     b.text("Summary JSON")
     b.close("a")
@@ -314,6 +449,11 @@ pub fn shell(
     b.close("header")
 
     b.open("main", [("class", "view-wrap"), ("id", "main-content"), ("tabindex", "-1")])
+    if has_pager {
+        b.open("a", [("class", "skip-link skip-pager"), ("href", "#pagination")])
+        b.text("Skip to pagination")
+        b.close("a")
+    }
     b.open("div", [("id", "view")])
     let inline_tag_notice = active_server.len() > 0 && (f.notice.starts_with("tag_") || f.notice.starts_with("main_"))
     if f.notice.len() > 0 && !inline_tag_notice {
@@ -326,7 +466,7 @@ pub fn shell(
             b.open("div", [("class", ncls), ("role", nrole)])
             b.open("span", [("class", "notice-left")])
             icon(mut b, nic, "icon")
-            b.elem("span", [], msg)
+            b.element("span", [], msg)
             b.close("span")
             b.open("a", [("class", "link-btn muted-link notice-dismiss"), ("href", filter_url(path, f))])
             b.text("Dismiss")
@@ -334,14 +474,15 @@ pub fn shell(
             b.close("div")
         }
     }
-    b.safe(body)
+    b.html(body)
     b.close("div")
     b.close("main")
 
     b.open("footer", [("class", "colophon")])
-    b.elem("span", [], "Fleet · Windows server monitoring · rendered by Blood · zero JavaScript")
+    b.element("span", [], "Fleet · Windows server monitoring · rendered by Blood · zero JavaScript")
     b.open("span", [("class", "colophon-links")])
-    b.open("a", [("href", "/design")])
+    let ds_href = build_href("/design", [("theme", f.theme.clone())])
+    b.open("a", [("href", ds_href)])
     b.text("Design system")
     b.close("a")
     b.open("a", [("href", "/api/summary")])
@@ -361,19 +502,25 @@ pub fn shell(
     if f.data_mode.len() > 0 {
         b.open("nav", [("class", "data-switch"), ("aria-label", "Preview dataset")])
         let modes: Vec<(str, str)> = [("demo", "Demo data"), ("worst", "Worst case"), ("empty", "Empty"), ("one", "One"), ("many", "1,000 rows")]
+        let ds_base = if path.starts_with("/servers/") { "/servers" } else { url_base_only(path) }
         for m in modes {
             let cur = f.data_mode == m.0
-            let tf = f.clone()
-            tf.data_mode = m.0.clone()
+            let dm = if m.0 == "demo" { "" } else { m.0 }
+            let href = build_href(ds_base, [("theme", f.theme.clone()), ("data", dm.clone())])
             let attrs: Vec<(str, str)> = if cur {
-                [("href", filter_url(path, tf)), ("class", "is-on"), ("aria-current", "true")]
+                [("href", href), ("class", "is-on"), ("aria-current", "true")]
             } else {
-                [("href", filter_url(path, tf))]
+                [("href", href)]
             }
             b.open("a", attrs)
             b.text(m.1)
             b.close("a")
         }
+        let ret = filter_url(path, f)
+        b.open("form", [("method", "post"), ("action", "/simulate"), ("class", "data-switch-form")])
+        hidden_input(mut b, "return", ret)
+        b.element("button", [("type", "submit"), ("class", "ds-sim")], "Simulate tick")
+        b.close("form")
         b.close("nav")
     }
 

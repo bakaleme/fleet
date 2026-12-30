@@ -3,6 +3,56 @@
 /// data easy to edit without touching domain rules or views.
 namespace fleet.domain
 
+priv fn hist_seed(text: str) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    for i in 0..text.len() {
+        h ^= text.byte(i).to_u64()
+        h = h.wrapping_mul(1099511628211u64)
+    }
+    h
+}
+
+priv fn lcg_next(state: u64) -> u64 {
+    state.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+}
+
+priv fn clamp_pct(v: u64) -> u64 {
+    if v > 100u64 { 100u64 } else { v }
+}
+
+/// Deterministic pseudo-random 12-point history ending at `target`.
+/// Values drift around target (relevant) with small steps, clamped 0..100.
+pub fn gen_history(seed: str, target: u64) -> Vec<u64> {
+    let st = hist_seed(seed)
+    let out: Vec<u64> = []
+    let cur = if target > 10 { target - 8 + ((st >> 33) % 7u64) } else { target + ((st >> 33) % 4u64) }
+    let cur = clamp_pct(cur)
+    let i: u64 = 0
+    while i < 11u64 {
+        out.push(cur)
+        st = lcg_next(st)
+        let step = (st >> 33) % 4u64
+        let delta = if step == 0 { 0u64 } else { step }
+        if cur < target {
+            cur = clamp_pct(cur + delta)
+        } else if cur > target {
+            let d = if delta > cur { cur } else { delta }
+            cur = cur - d
+        } else {
+            // hover near target
+            if (st & 1u64) == 0u64 {
+                cur = clamp_pct(cur + (delta % 2u64))
+            } else {
+                let d = delta % 2u64
+                cur = if d > cur { 0u64 } else { cur - d }
+            }
+        }
+        i += 1
+    }
+    out.push(clamp_pct(target))
+    out
+}
+
 pub fn sample_servers() -> Vec<Server> {
     let servers: Vec<Server> = [
         Server {
@@ -22,8 +72,8 @@ pub fn sample_servers() -> Vec<Server> {
             last_check_minutes: 1,
             offline_since_minutes: 0,
             agent_version: "Fleet Agent 2.8.1",
-            cpu_history: [31, 33, 36, 35, 32, 30, 28, 29, 31, 33, 32, 34],
-            ram_history: [58, 58, 59, 60, 60, 61, 61, 60, 60, 61, 61, 61],
+            cpu_history: gen_history("srv-dc01-cpu", 34),
+            ram_history: gen_history("srv-dc01-ram", 61),
         },
         Server {
             id: "srv-sql01",
@@ -42,8 +92,8 @@ pub fn sample_servers() -> Vec<Server> {
             last_check_minutes: 2,
             offline_since_minutes: 0,
             agent_version: "Fleet Agent 2.8.1",
-            cpu_history: [62, 66, 71, 75, 82, 86, 89, 91, 88, 85, 86, 87],
-            ram_history: [84, 85, 86, 87, 88, 88, 89, 90, 91, 91, 90, 91],
+            cpu_history: gen_history("srv-sql01-cpu", 87),
+            ram_history: gen_history("srv-sql01-ram", 91),
         },
         Server {
             id: "srv-app01",
@@ -62,8 +112,8 @@ pub fn sample_servers() -> Vec<Server> {
             last_check_minutes: 1,
             offline_since_minutes: 0,
             agent_version: "Fleet Agent 2.8.1",
-            cpu_history: [44, 48, 53, 59, 64, 61, 57, 55, 60, 62, 59, 58],
-            ram_history: [63, 64, 64, 65, 66, 66, 67, 66, 66, 65, 66, 66],
+            cpu_history: gen_history("srv-app01-cpu", 58),
+            ram_history: gen_history("srv-app01-ram", 66),
         },
         Server {
             id: "srv-app02",
@@ -82,8 +132,8 @@ pub fn sample_servers() -> Vec<Server> {
             last_check_minutes: 1,
             offline_since_minutes: 0,
             agent_version: "Fleet Agent 2.8.1",
-            cpu_history: [35, 38, 42, 46, 44, 40, 37, 39, 43, 45, 42, 41],
-            ram_history: [54, 55, 56, 56, 57, 57, 58, 57, 57, 56, 57, 57],
+            cpu_history: gen_history("srv-app02-cpu", 41),
+            ram_history: gen_history("srv-app02-ram", 57),
         },
         Server {
             id: "srv-fs01",
@@ -122,8 +172,8 @@ pub fn sample_servers() -> Vec<Server> {
             last_check_minutes: 1,
             offline_since_minutes: 0,
             agent_version: "Fleet Agent 2.8.1",
-            cpu_history: [52, 55, 58, 62, 66, 70, 68, 65, 61, 60, 62, 63],
-            ram_history: [71, 72, 72, 73, 73, 74, 74, 75, 74, 74, 73, 74],
+            cpu_history: gen_history("srv-exch01-cpu", 63),
+            ram_history: gen_history("srv-exch01-ram", 74),
         },
         Server {
             id: "srv-edge01",
@@ -162,8 +212,8 @@ pub fn sample_servers() -> Vec<Server> {
             last_check_minutes: 3,
             offline_since_minutes: 0,
             agent_version: "Fleet Agent 2.7.4",
-            cpu_history: [14, 16, 19, 22, 21, 18, 15, 17, 20, 23, 20, 18],
-            ram_history: [42, 42, 43, 43, 44, 44, 45, 44, 44, 43, 44, 44],
+            cpu_history: gen_history("srv-backup01-cpu", 18),
+            ram_history: gen_history("srv-backup01-ram", 44),
         },
         Server {
             id: "srv-dev01",
@@ -182,8 +232,8 @@ pub fn sample_servers() -> Vec<Server> {
             last_check_minutes: 2,
             offline_since_minutes: 0,
             agent_version: "Fleet Agent 2.8.1",
-            cpu_history: [58, 63, 69, 74, 81, 85, 79, 72, 75, 80, 78, 76],
-            ram_history: [77, 78, 79, 80, 81, 82, 82, 83, 83, 84, 84, 83],
+            cpu_history: gen_history("srv-dev01-cpu", 76),
+            ram_history: gen_history("srv-dev01-ram", 83),
         },
         Server {
             id: "srv-mon01",
@@ -202,8 +252,8 @@ pub fn sample_servers() -> Vec<Server> {
             last_check_minutes: 1,
             offline_since_minutes: 0,
             agent_version: "Fleet Agent 2.8.1",
-            cpu_history: [24, 26, 29, 33, 31, 28, 25, 27, 30, 32, 30, 29],
-            ram_history: [50, 50, 51, 51, 52, 52, 53, 52, 52, 51, 52, 52],
+            cpu_history: gen_history("srv-mon01-cpu", 29),
+            ram_history: gen_history("srv-mon01-ram", 52),
         },
     ]
     servers

@@ -1,0 +1,126 @@
+namespace fleet.store
+
+fn test_alert(id: str, server_id: str, kind: str) -> fleet.domain.Alert {
+    fleet.domain.Alert {
+        id: id.clone(),
+        kind: kind.clone(),
+        kind_label: "Alert",
+        severity: "critical",
+        severity_label: "Critical",
+        priority: "P1",
+        server_id: server_id.clone(),
+        server_name: "WIN-TEST",
+        entity_id: "${id}-e",
+        entity_name: "svc",
+        title: "Test alert",
+        message: "m",
+        since_minutes: 10,
+        usage_pct: 90,
+    }
+}
+
+test "sqlite FleetStore persists priority and tag edits and reset across reopen" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("fleet-sql-store")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db_path = "${std.r#test.TempDir.path(tmp)}/fleet.db"
+
+        let s0_id = ""
+        let orig_p = ""
+        let chosen_p = ""
+        let p1 = db_path.clone()
+        provide { fleet.store.FleetStore.Sqlite(move p1) } {
+            let fl0 = FleetStore.snapshot()
+            assert fl0.servers.len() == 10 && !FleetStore.is_custom()
+            s0_id = fl0.servers[0].id.clone()
+            orig_p = fl0.servers[0].priority.clone()
+            chosen_p = if orig_p == "P4" { "P1" } else { "P4" }
+            assert FleetStore.set_priority("servers", s0_id, chosen_p, "")
+            assert FleetStore.is_custom()
+            assert FleetStore.add_tag(s0_id, "DbPersist") == "tag_added"
+        }
+
+        let p2 = db_path.clone()
+        provide { fleet.store.FleetStore.Sqlite(move p2) } {
+            assert FleetStore.is_custom()
+            let fl1 = FleetStore.snapshot()
+            let found = false
+            for srv in fl1.servers {
+                if srv.id == s0_id {
+                    found = true
+                    assert srv.priority == chosen_p
+                    assert fleet.domain.has_tag(srv.tags, "DbPersist")
+                }
+            }
+            assert found
+
+            FleetStore.reset()
+            assert !FleetStore.is_custom()
+            let fl2 = FleetStore.snapshot()
+            for srv in fl2.servers {
+                if srv.id == s0_id {
+                    assert srv.priority == orig_p
+                    assert !fleet.domain.has_tag(srv.tags, "DbPersist")
+                }
+            }
+        }
+
+        provide { fleet.store.FleetStore.Sqlite(move db_path) } {
+            assert !FleetStore.is_custom()
+            let fl3 = FleetStore.snapshot()
+            for srv in fl3.servers {
+                if srv.id == s0_id { assert srv.priority == orig_p }
+            }
+        }
+    }
+}
+
+test "sqlite issue observation dedupes refreshes, counts recurrences and drops after 7 idle days" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("fleet-sql-issues")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = "${std.r#test.TempDir.path(tmp)}/issues.db"
+        let db = bsqlite.Database.open_rw(path)?
+        defer bsqlite.Database.close(move db)
+        db.exec("CREATE TABLE IF NOT EXISTS issue_open (alert_id TEXT PRIMARY KEY, server_id TEXT NOT NULL, last_seen_min INTEGER NOT NULL)")?
+        db.exec("CREATE TABLE IF NOT EXISTS issue_events (id INTEGER PRIMARY KEY, server_id TEXT NOT NULL, server_name TEXT NOT NULL, alert_id TEXT NOT NULL, kind TEXT NOT NULL, event_min INTEGER NOT NULL)")?
+
+        let t0: u64 = 20000000
+        let a1 = test_alert("al-1", "srv-x", "service-stopped")
+        let a2 = test_alert("al-2", "srv-x", "disk-space")
+        let a3 = test_alert("al-3", "srv-y", "server-offline")
+        let batch1: Vec<fleet.domain.Alert> = [a1.clone(), a2.clone(), a3.clone()]
+        let batch_same: Vec<fleet.domain.Alert> = [a2.clone(), a1.clone(), a3.clone()]
+        let batch_rec: Vec<fleet.domain.Alert> = [a1.clone()]
+
+        record_obs_sql(mut db, batch1, t0)?
+        let r1 = query_repeat_sql(mut db, t0, 3u64)?
+        assert r1.len() == 2
+        assert r1[0].server_id == "srv-x" && r1[0].count == 2
+        assert r1[0].svc_n == 1 && r1[0].disk_n == 1 && !r1[0].offline
+
+        // Page refresh with same open alerts never inflates episode counts
+        record_obs_sql(mut db, batch_same, t0 + 15u64)?
+        let r2 = query_repeat_sql(mut db, t0 + 15u64, 3u64)?
+        assert r2[0].count == 2 && r2[1].count == 1
+
+        // Both srv-x alerts resolve, then al-1 recurs later -> fresh episode increments count to 3
+        record_obs_sql(mut db, [a3.clone()], t0 + 30u64)?
+        record_obs_sql(mut db, batch_rec, t0 + 60u64)?
+        let r3 = query_repeat_sql(mut db, t0 + 60u64, 3u64)?
+        assert r3.len() == 2
+        assert r3[0].server_id == "srv-x" && r3[0].count == 3
+        assert r3[0].age_min == 0
+
+        // 7 days later with no new episodes from srv-x -> week-idle filter drops srv-x from results
+        let after_week = t0 + 60u64 + fleet.domain.ISSUE_WINDOW_MIN + 1u64
+        let r4 = query_repeat_sql(mut db, after_week, 3u64)?
+        assert r4.len() == 0
+
+        // Physical pruning in record_obs_sql deletes old events and keeps new episodes only
+        let a_new = test_alert("al-new", "srv-z", "service-stopped")
+        record_obs_sql(mut db, [a_new], after_week + 10u64)?
+        let r5 = query_repeat_sql(mut db, after_week + 10u64, 3u64)?
+        assert r5.len() == 1 && r5[0].server_id == "srv-z" && r5[0].count == 1
+    }
+}

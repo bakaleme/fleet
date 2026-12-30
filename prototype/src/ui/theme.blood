@@ -1,10 +1,8 @@
-/// Fleet web themes built on Blood's first-party `ui.tokens.ThemeSpec` battery.
+/// Fleet web themes built on the first-party `ui.tokens` accessibility battery.
 ///
-/// Each palette starts from a `ui.tokens.ThemeSpec` preset (`dark()`, `light()`,
-/// `high_contrast_dark()`), customizes its 5 surface tones and 8 semantic inks,
-/// and reads them back through `tone_rgb`/`ink_rgb` (`0xRRGGBB`) into an external
-/// CSS custom-property file in `static/themes/`. Keeping theme CSS in external
-/// files keeps CSP `style-src 'self'` intact (zero inline styles, zero `<style>`).
+/// Each palette defines 5 surface tones and semantic inks, then generates an external
+/// CSS custom-property file in `static/themes/`. Keeping theme CSS in external files
+/// keeps CSP `style-src 'self'` intact (zero inline styles, zero `<style>`).
 namespace fleet.ui
 
 /// Allowlist normalization for the `?theme=` query parameter. Default theme is
@@ -42,81 +40,82 @@ pub fn theme_css_href(id: str) -> str {
     "/static/themes/${canonical_id(id)}.css"
 }
 
-/// Palette built on `ui.tokens.ThemeSpec`: tones are surfaces (Sunken, Base,
-/// Raised, Overlay, Selected) and inks are semantic text colors (`Accent` holds
-/// the theme's crimson text ink). WCAG AA checks live in `theme_tests.blood` via
-/// `ui.tokens.meets_aa` and `ui.tokens.contrast_ratio`.
-pub fn theme_spec(id: str) -> ui.tokens.ThemeSpec {
+/// Fleet palette spec (5 surface tones + semantic inks, `0xRRGGBB`).
+/// WCAG AA checks live in `theme_tests.blood` via `ui.tokens.meets_aa` / `ui.tokens.contrast_ratio`.
+@derive(Copy)
+pub struct ThemeSpec {
+    pub sunken: u32
+    pub base: u32
+    pub raised: u32
+    pub overlay: u32
+    pub selected: u32
+    pub ink_text: u32
+    pub ink_quiet: u32
+    pub ink_faint: u32
+    pub ink_link: u32
+    pub ink_ok: u32
+    pub ink_warn: u32
+    pub ink_danger: u32
+    pub accent: u32
+    pub focus: u32
+    pub border_rgb: u32
+    pub border_alpha: f32
+}
+
+pub fn ThemeSpec.tone_rgb(s: ThemeSpec, tone: ui.tokens.Tone) -> u32 {
+    match tone {
+        .Sunken => s.sunken
+        .Base => s.base
+        .Raised => s.raised
+        .Overlay => s.overlay
+        .Selected => s.selected
+        .Inherit => s.base
+    }
+}
+
+pub fn ThemeSpec.ink_rgb(s: ThemeSpec, ink: ui.tokens.Ink) -> u32 {
+    match ink {
+        .Text => s.ink_text
+        .Quiet => s.ink_quiet
+        .Faint => s.ink_faint
+        .Accent => s.accent
+        .Link => s.ink_link
+        .Ok => s.ink_ok
+        .Warn => s.ink_warn
+        .Danger => s.ink_danger
+        .Title => s.ink_text
+        .Code { .. } => s.ink_text
+    }
+}
+
+pub fn theme_spec(id: str) -> ThemeSpec {
     let c = canonical_id(id)
     if c == "crimson-light" {
-        return ui.tokens.ThemeSpec.light()
-            .with_tone(ui.tokens.Tone.Sunken, 0xf1efea)
-            .with_tone(ui.tokens.Tone.Base, 0xf8f7f4)
-            .with_tone(ui.tokens.Tone.Raised, 0xffffff)
-            .with_tone(ui.tokens.Tone.Overlay, 0xffffff)
-            .with_tone(ui.tokens.Tone.Selected, 0xeae7df)
-            .with_ink(ui.tokens.Ink.Text, 0x1c1b19)
-            .with_ink(ui.tokens.Ink.Quiet, 0x52504b)
-            .with_ink(ui.tokens.Ink.Faint, 0x605d56)
-            .with_ink(ui.tokens.Ink.Link, 0x1d4ed8)
-            .with_ink(ui.tokens.Ink.Ok, 0x166534)
-            .with_ink(ui.tokens.Ink.Warn, 0x92400e)
-            .with_ink(ui.tokens.Ink.Danger, 0xb91c1c)
-            .with_accent(0xb91c1c)
-            .with_focus(0xdc2626)
-            .with_border(0x1c1b19, 0.14)
+        ThemeSpec {
+            sunken: 0xf1efea, base: 0xf8f7f4, raised: 0xffffff, overlay: 0xffffff, selected: 0xeae7df,
+            ink_text: 0x1c1b19, ink_quiet: 0x52504b, ink_faint: 0x605d56, ink_link: 0x1d4ed8,
+            ink_ok: 0x166534, ink_warn: 0x92400e, ink_danger: 0xb91c1c,
+            accent: 0xb91c1c, focus: 0xdc2626, border_rgb: 0x1c1b19, border_alpha: 0.14,
+        }
     } else if c == "high-contrast" {
-        return ui.tokens.ThemeSpec.high_contrast_dark()
-            .with_tone(ui.tokens.Tone.Sunken, 0x000000)
-            .with_tone(ui.tokens.Tone.Base, 0x050505)
-            .with_tone(ui.tokens.Tone.Raised, 0x0d0d0d)
-            .with_tone(ui.tokens.Tone.Overlay, 0x141414)
-            .with_tone(ui.tokens.Tone.Selected, 0x242424)
-            .with_ink(ui.tokens.Ink.Text, 0xffffff)
-            .with_ink(ui.tokens.Ink.Quiet, 0xe5e5e5)
-            .with_ink(ui.tokens.Ink.Faint, 0xc4c4c4)
-            .with_ink(ui.tokens.Ink.Link, 0x7dd3fc)
-            .with_ink(ui.tokens.Ink.Ok, 0x4ade80)
-            .with_ink(ui.tokens.Ink.Warn, 0xfbd338)
-            .with_ink(ui.tokens.Ink.Danger, 0xff6b6b)
-            .with_accent(0xff6b6b)
-            .with_focus(0xffffff)
-            .with_border(0xffffff, 0.32)
+        ThemeSpec {
+            sunken: 0x000000, base: 0x050505, raised: 0x0d0d0d, overlay: 0x141414, selected: 0x242424,
+            ink_text: 0xffffff, ink_quiet: 0xe5e5e5, ink_faint: 0xc4c4c4, ink_link: 0x7dd3fc,
+            ink_ok: 0x4ade80, ink_warn: 0xfbd338, ink_danger: 0xff6b6b,
+            accent: 0xff6b6b, focus: 0xffffff, border_rgb: 0xffffff, border_alpha: 0.32,
+        }
+    } else {
+        ThemeSpec {
+            sunken: 0x090909, base: 0x0a0a0a, raised: 0x0c0c0c, overlay: 0x141414, selected: 0x191919,
+            ink_text: 0xffffff, ink_quiet: 0xa2a2a2, ink_faint: 0x898989, ink_link: 0xff4258,
+            ink_ok: 0xffffff, ink_warn: 0xe6e6e6, ink_danger: 0xff4258,
+            accent: 0xff4258, focus: 0xff4258, border_rgb: 0xffffff, border_alpha: 0.12,
+        }
     }
-    ui.tokens.ThemeSpec.dark()
-        .with_tone(ui.tokens.Tone.Sunken, 0x090909)
-        .with_tone(ui.tokens.Tone.Base, 0x0a0a0a)
-        .with_tone(ui.tokens.Tone.Raised, 0x0c0c0c)
-        .with_tone(ui.tokens.Tone.Overlay, 0x141414)
-        .with_tone(ui.tokens.Tone.Selected, 0x191919)
-        .with_ink(ui.tokens.Ink.Text, 0xffffff)
-        .with_ink(ui.tokens.Ink.Quiet, 0xa2a2a2)
-        .with_ink(ui.tokens.Ink.Faint, 0x898989)
-        .with_ink(ui.tokens.Ink.Link, 0xff4258)
-        .with_ink(ui.tokens.Ink.Ok, 0xffffff)
-        .with_ink(ui.tokens.Ink.Warn, 0xe6e6e6)
-        .with_ink(ui.tokens.Ink.Danger, 0xff4258)
-        .with_accent(0xff4258)
-        .with_focus(0xff4258)
-        .with_border(0xffffff, 0.12)
-}
-
-priv fn hex_digit(d: u32) -> str {
-    if d == 0 { "0" } else if d == 1 { "1" } else if d == 2 { "2" } else if d == 3 { "3" }
-    else if d == 4 { "4" } else if d == 5 { "5" } else if d == 6 { "6" } else if d == 7 { "7" }
-    else if d == 8 { "8" } else if d == 9 { "9" } else if d == 10 { "a" } else if d == 11 { "b" }
-    else if d == 12 { "c" } else if d == 13 { "d" } else if d == 14 { "e" } else { "f" }
-}
-
-priv fn hex_byte(v: u32) -> str {
-    "${hex_digit((v / 16) % 16)}${hex_digit(v % 16)}"
 }
 
 priv fn hex_u32(rgb: u32) -> str {
-    let r: u32 = rgb / 65536
-    let g: u32 = (rgb / 256) % 256
-    let b: u32 = rgb % 256
-    "#${hex_byte(r)}${hex_byte(g)}${hex_byte(b)}"
+    "#${std.text.fmt_hex_u64(rgb.to_u64() & 0xffffffu64, 6u64)}"
 }
 
 /// `theme-color` meta value (browser chrome tint) read from `ThemeSpec` Base tone.

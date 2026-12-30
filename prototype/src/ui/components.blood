@@ -1,13 +1,16 @@
 /// Reusable, server-rendered HTML and SVG components.
 ///
-/// Every element and attribute goes through Blood's `http.HtmlBuf` builder, which
-/// escapes text and attribute values, refuses `on*` handlers and unsafe URLs, and
-/// never emits `<script>` or `<style>`. SVG leaf elements are always emitted with
-/// paired `b.open` + `b.close` so no shape swallows its siblings.
+/// Every element and attribute goes through Blood's `html.Buffer` builder (HTML via
+/// native `open`/`element`/`void_element`; SVG via `element_with`/`void_element` so the
+/// builder tracks foreign content and escapes attributes).
 namespace fleet.ui
 
-pub fn hidden_input(mut b: http.HtmlBuf, name: str, value: str) {
-    b.void_elem("input", [("type", "hidden"), ("name", name.clone()), ("value", value.clone())])
+pub fn hidden_input(mut b: html.Buffer, name: str, value: str) {
+    b.void_element("input", [("type", "hidden"), ("name", name.clone()), ("value", value.clone())])
+}
+
+priv fn put_attrs(mut t: html.Tag, attrs: [(str, str)]) {
+    for a in attrs { t.attr(a.0.clone(), a.1.clone()) }
 }
 
 /// Inline solid icon referencing a filled `.svg` file from `static/icons/` via SVG `<use>` (Heroicons `24/solid`).
@@ -16,16 +19,16 @@ pub fn hidden_input(mut b: http.HtmlBuf, name: str, value: str) {
 /// (edit an `.svg` file and refresh — no codegen or rebuild needed) while still
 /// inheriting `currentColor` for hover/active/muted icon colors. Unknown names render
 /// a simple inline circle fallback so no icon ever renders broken.
-pub fn icon(mut b: http.HtmlBuf, name: str, cls: str) {
-    b.open("svg", [("class", cls.clone()), ("viewBox", "0 0 24 24"), ("fill", "currentColor"), ("aria-hidden", "true")])
-    if known_icon_name(name) {
-        b.open("use", [("href", "/static/icons/${name}.svg")])
-        b.close("use")
-    } else {
-        b.open("circle", [("cx", "12"), ("cy", "12"), ("r", "8")])
-        b.close("circle")
+pub fn icon(mut b: html.Buffer, name: str, cls: str) {
+    b.element_with("svg", { t =>
+        put_attrs(mut t, [("class", cls.clone()), ("viewBox", "0 0 24 24"), ("fill", "currentColor"), ("aria-hidden", "true")])
+    }) { sv =>
+        if known_icon_name(name) {
+            sv.void_element("use", [("href", "/static/icons/${name}.svg")])
+        } else {
+            sv.void_element("circle", [("cx", "12"), ("cy", "12"), ("r", "8")])
+        }
     }
-    b.close("svg")
 }
 
 /// Icon names backed by `static/icons/{name}.svg` (allowlist for `icon()` and Pages export).
@@ -62,47 +65,38 @@ priv fn known_icon_name(name: str) -> bool {
     false
 }
 
-priv fn svg_path(mut b: http.HtmlBuf, d: str) {
-    b.open("path", [("d", d.clone())])
-    b.close("path")
+priv fn svg_path(mut b: html.Buffer, d: str) {
+    b.void_element("path", [("d", d.clone())])
 }
 
 /// blood-lang.org rubber-stamp displacement filters (4 seeds so stamps vary).
-pub fn ink_defs(mut b: http.HtmlBuf) {
-    b.open("svg", [("class", "bs-ink-defs"), ("width", "0"), ("height", "0"), ("aria-hidden", "true")])
-    b.open("defs", [])
-    stamp_filter(mut b, "bs-stamp-ink", "7")
-    stamp_filter(mut b, "bs-stamp-ink-2", "19")
-    stamp_filter(mut b, "bs-stamp-ink-3", "31")
-    stamp_filter(mut b, "bs-stamp-ink-4", "43")
+pub fn ink_defs(mut b: html.Buffer) {
+    b.element_with("svg", { t => put_attrs(mut t, [("class", "bs-ink-defs"), ("width", "0"), ("height", "0"), ("aria-hidden", "true")]) }) { sv =>
+        sv.element_with("defs", { t => put_attrs(mut t, []) }) { defs =>
+            stamp_filter(mut defs, "bs-stamp-ink", "7")
+            stamp_filter(mut defs, "bs-stamp-ink-2", "19")
+            stamp_filter(mut defs, "bs-stamp-ink-3", "31")
+            stamp_filter(mut defs, "bs-stamp-ink-4", "43")
 
+            // Diagonal hatch patterns for chart area underfills (theme-aware via CSS classes)
+            defs.element_with("pattern", { t => put_attrs(mut t, [("id", "bs-area-crimson"), ("width", "6"), ("height", "6"), ("patternUnits", "userSpaceOnUse"), ("patternTransform", "rotate(135)")]) }) { pat =>
+                pat.void_element("rect", [("class", "pat-area-bg-crimson"), ("width", "6"), ("height", "6"), ("fill-opacity", "0.22")])
+                pat.void_element("line", [("class", "pat-area-line-crimson"), ("x1", "0"), ("y1", "0"), ("x2", "6"), ("y2", "0"), ("stroke-width", "1.2")])
+            }
 
-    // Diagonal hatch patterns for chart area underfills (theme-aware via CSS classes)
-    b.open("pattern", [("id", "bs-area-crimson"), ("width", "6"), ("height", "6"), ("patternUnits", "userSpaceOnUse"), ("patternTransform", "rotate(135)")])
-    b.open("rect", [("class", "pat-area-bg-crimson"), ("width", "6"), ("height", "6"), ("fill-opacity", "0.22")])
-    b.close("rect")
-    b.open("line", [("class", "pat-area-line-crimson"), ("x1", "0"), ("y1", "0"), ("x2", "6"), ("y2", "0"), ("stroke-width", "1.2")])
-    b.close("line")
-    b.close("pattern")
-
-    b.open("pattern", [("id", "bs-area-neutral"), ("width", "6"), ("height", "6"), ("patternUnits", "userSpaceOnUse"), ("patternTransform", "rotate(135)")])
-    b.open("rect", [("class", "pat-area-bg-neutral"), ("width", "6"), ("height", "6"), ("fill-opacity", "0.14")])
-    b.close("rect")
-    b.open("line", [("class", "pat-area-line-neutral"), ("x1", "0"), ("y1", "0"), ("x2", "6"), ("y2", "0"), ("stroke-width", "1.1")])
-    b.close("line")
-    b.close("pattern")
-
-    b.close("defs")
-    b.close("svg")
+            defs.element_with("pattern", { t => put_attrs(mut t, [("id", "bs-area-neutral"), ("width", "6"), ("height", "6"), ("patternUnits", "userSpaceOnUse"), ("patternTransform", "rotate(135)")]) }) { pat =>
+                pat.void_element("rect", [("class", "pat-area-bg-neutral"), ("width", "6"), ("height", "6"), ("fill-opacity", "0.14")])
+                pat.void_element("line", [("class", "pat-area-line-neutral"), ("x1", "0"), ("y1", "0"), ("x2", "6"), ("y2", "0"), ("stroke-width", "1.1")])
+            }
+        }
+    }
 }
 
-priv fn stamp_filter(mut b: http.HtmlBuf, id: str, seed: str) {
-    b.open("filter", [("id", id.clone()), ("x", "-12%"), ("y", "-25%"), ("width", "124%"), ("height", "150%"), ("colorInterpolationFilters", "sRGB")])
-    b.open("feTurbulence", [("type", "fractalNoise"), ("baseFrequency", "0.055 0.085"), ("numOctaves", "2"), ("seed", seed.clone()), ("result", "n")])
-    b.close("feTurbulence")
-    b.open("feDisplacementMap", [("in", "SourceGraphic"), ("in2", "n"), ("scale", "3.4"), ("xChannelSelector", "R"), ("yChannelSelector", "G")])
-    b.close("feDisplacementMap")
-    b.close("filter")
+priv fn stamp_filter(mut b: html.Buffer, id: str, seed: str) {
+    b.element_with("filter", { t => put_attrs(mut t, [("id", id.clone()), ("x", "-12%"), ("y", "-25%"), ("width", "124%"), ("height", "150%"), ("colorInterpolationFilters", "sRGB")]) }) { f =>
+        f.void_element("feTurbulence", [("type", "fractalNoise"), ("baseFrequency", "0.055 0.085"), ("numOctaves", "2"), ("seed", seed.clone()), ("result", "n")])
+        f.void_element("feDisplacementMap", [("in", "SourceGraphic"), ("in2", "n"), ("scale", "3.4"), ("xChannelSelector", "R"), ("yChannelSelector", "G")])
+    }
 }
 
 priv fn seed_class(text: str) -> str {
@@ -112,11 +106,11 @@ priv fn seed_class(text: str) -> str {
     if m == 0 { "" } else if m == 1 { " c2" } else if m == 2 { " c3" } else { " c4" }
 }
 
-pub fn pri_stamp(mut b: http.HtmlBuf, priority: str) {
+pub fn pri_stamp(mut b: html.Buffer, priority: str) {
     pri_stamp_seed(mut b, priority, priority)
 }
 
-pub fn pri_stamp_seed(mut b: http.HtmlBuf, priority: str, seed_text: str) {
+pub fn pri_stamp_seed(mut b: html.Buffer, priority: str, seed_text: str) {
     let p = fleet.domain.resolve_priority(priority)
     let title = fleet.domain.priority_label(p)
     if p == "P1" {
@@ -147,9 +141,9 @@ pub fn badge_tone(tone: str) -> str {
 }
 
 /// Tone-soft badge (severity): rounded-sm wash, explicit label.
-pub fn status_badge(mut b: http.HtmlBuf, label: str, tone: str) {
+pub fn status_badge(mut b: html.Buffer, label: str, tone: str) {
     let cls = badge_tone(tone)
-    b.elem("span", [("class", "badge ${cls}")], label)
+    b.element("span", [("class", "badge ${cls}")], label)
 }
 
 priv fn status_cls(tone: str) -> str {
@@ -163,24 +157,20 @@ priv fn status_cls(tone: str) -> str {
 /// Solid shape family in currentColor (inherits tone ink from parent class):
 /// circle = OK/info, square = warning/degraded, triangle = critical/offline/stopped,
 /// bold vector question-mark (thick cubic hook + solid dot, never text) = unknown.
-pub fn shape_icon(mut b: http.HtmlBuf, shape: str, cls: str) {
-    b.open("svg", [("class", "${cls} shape-${shape}"), ("viewBox", "0 0 16 16"), ("aria-hidden", "true")])
-    if shape == "square" {
-        b.open("rect", [("x", "2.2"), ("y", "2.2"), ("width", "11.6"), ("height", "11.6"), ("rx", "1.6"), ("fill", "currentColor")])
-        b.close("rect")
-    } else if shape == "triangle" {
-        b.open("path", [("d", "M8 2.2 L14.4 13.6 H1.6 Z"), ("fill", "currentColor"), ("stroke", "currentColor"), ("stroke-width", "1.5"), ("stroke-linejoin", "round")])
-        b.close("path")
-    } else if shape == "question" {
-        b.open("path", [("d", "M4.7 5.4 C4.7 3.4 6.1 2.2 8 2.2 C9.9 2.2 11.3 3.4 11.3 5.3 C11.3 6.9 10.2 7.5 9.2 8.2 C8.4 8.7 8 8.9 8 9.7"), ("fill", "none"), ("stroke", "currentColor"), ("stroke-width", "2.2"), ("stroke-linecap", "round")])
-        b.close("path")
-        b.open("circle", [("cx", "8"), ("cy", "13.3"), ("r", "1.4"), ("fill", "currentColor")])
-        b.close("circle")
-    } else {
-        b.open("circle", [("cx", "8"), ("cy", "8"), ("r", "5.8"), ("fill", "currentColor")])
-        b.close("circle")
+pub fn shape_icon(mut b: html.Buffer, shape: str, cls: str) {
+    b.element_with("svg", { t => put_attrs(mut t, [("class", "${cls} shape-${shape}"), ("viewBox", "0 0 16 16"), ("aria-hidden", "true")]) }) { sv =>
+        // note: class set twice above? fix below
+        if shape == "square" {
+            sv.void_element("rect", [("x", "2.2"), ("y", "2.2"), ("width", "11.6"), ("height", "11.6"), ("rx", "1.6"), ("fill", "currentColor")])
+        } else if shape == "triangle" {
+            sv.void_element("path", [("d", "M8 2.2 L14.4 13.6 H1.6 Z"), ("fill", "currentColor"), ("stroke", "currentColor"), ("stroke-width", "1.5"), ("stroke-linejoin", "round")])
+        } else if shape == "question" {
+            sv.void_element("path", [("d", "M4.7 5.4 C4.7 3.4 6.1 2.2 8 2.2 C9.9 2.2 11.3 3.4 11.3 5.3 C11.3 6.9 10.2 7.5 9.2 8.2 C8.4 8.7 8 8.9 8 9.7"), ("fill", "none"), ("stroke", "currentColor"), ("stroke-width", "2.2"), ("stroke-linecap", "round")])
+            sv.void_element("circle", [("cx", "8"), ("cy", "13.3"), ("r", "1.4"), ("fill", "currentColor")])
+        } else {
+            sv.void_element("circle", [("cx", "8"), ("cy", "8"), ("r", "5.8"), ("fill", "currentColor")])
+        }
     }
-    b.close("svg")
 }
 
 priv fn shape_for_status(label: str, cls: str) -> str {
@@ -193,7 +183,7 @@ priv fn shape_for_status(label: str, cls: str) -> str {
 }
 
 /// Compact shape legend so the shape vocabulary is self-explanatory on /alerts.
-pub fn shape_legend(mut b: http.HtmlBuf) {
+pub fn shape_legend(mut b: html.Buffer) {
     b.open("div", [("class", "shape-legend"), ("role", "note"), ("aria-label", "Status shape key")])
     let keys: Vec<(str, str, str)> = [
         ("circle", "sk-ok", "OK / info"),
@@ -204,24 +194,24 @@ pub fn shape_legend(mut b: http.HtmlBuf) {
     for k in keys {
         b.open("span", [("class", "shape-key ${k.1}")])
         shape_icon(mut b, k.0, "shape-ic")
-        b.elem("span", [], k.2)
+        b.element("span", [], k.2)
         b.close("span")
     }
     b.close("div")
 }
 
 /// StatusLabel with solid shape icon + text label (tone never by color alone).
-pub fn status_label(mut b: http.HtmlBuf, label: str, tone: str, strong: bool) {
+pub fn status_label(mut b: html.Buffer, label: str, tone: str, strong: bool) {
     let cls = status_cls(tone)
     let full = if strong { "${cls} strong" } else { cls }
     let shape = shape_for_status(label, cls)
     b.open("span", [("class", "status-label ${full}")])
     shape_icon(mut b, shape, "shape-ic")
-    b.elem("span", [], label)
+    b.element("span", [], label)
     b.close("span")
 }
 
-pub fn tag_pill(mut b: http.HtmlBuf, tag: str, href: str) {
+pub fn tag_pill(mut b: html.Buffer, tag: str, href: str) {
     b.open("a", [("class", "badge meta"), ("href", href.clone())])
     b.text("#")
     b.text(tag)
@@ -237,7 +227,7 @@ priv fn poly_points(values: Vec<u64>, w: u64, h: u64, pad: u64) -> str {
     let coords: Vec<str> = []
     for i in 0..n {
         let v = if values[i] > 100 { 100u64 } else { values[i] }
-        let x = if n > 1 { pad + (i * inner_w) / (n - 1) } else { pad }
+        let x = if n > 1 { pad + (i * inner_w) / (n - 1) } else { pad + inner_w }
         let y = pad + inner_h - (v * inner_h) / 100
         coords.push("${x},${y}")
     }
@@ -245,29 +235,33 @@ priv fn poly_points(values: Vec<u64>, w: u64, h: u64, pad: u64) -> str {
 }
 
 /// Inline trend sparkline anchored at 0% with an endpoint dot.
-pub fn sparkline(mut b: http.HtmlBuf, values: Vec<u64>, width: u64, height: u64, tone: str) {
+pub fn sparkline(mut b: html.Buffer, values: Vec<u64>, width: u64, height: u64, tone: str) {
     let pad: u64 = 3
     let pts = poly_points(values, width, height, pad)
-    b.open("svg", [("class", "spark spark-${tone}"), ("viewBox", "0 0 ${width} ${height}"), ("width", "${width}"), ("height", "${height}"), ("aria-hidden", "true")])
-    if pts.len() > 0 {
-        b.open("polyline", [("points", pts), ("fill", "none"), ("stroke", "currentColor"), ("stroke-width", "1.6"), ("stroke-linejoin", "round"), ("stroke-linecap", "round")])
-        b.close("polyline")
-        let last_val = if values[values.len() - 1] > 100 { 100u64 } else { values[values.len() - 1] }
-        let inner_h = if height > pad * 2 { height - pad * 2 } else { 1u64 }
-        let ly = pad + inner_h - (last_val * inner_h) / 100
-        b.open("circle", [("cx", "${width - pad}"), ("cy", "${ly}"), ("r", "1.8"), ("fill", "currentColor")])
-        b.close("circle")
+    b.element_with("svg", { t => put_attrs(mut t, [("class", "spark spark-${tone}"), ("viewBox", "0 0 ${width} ${height}"), ("width", "${width}"), ("height", "${height}"), ("aria-hidden", "true")]) }) { sv =>
+        if pts.len() > 0 {
+            if values.len() > 1 {
+                sv.void_element("polyline", [("points", pts.clone()), ("fill", "none"), ("stroke", "currentColor"), ("stroke-width", "1.6"), ("stroke-linejoin", "round"), ("stroke-linecap", "round")])
+            }
+            let last_val = if values[values.len() - 1] > 100 { 100u64 } else { values[values.len() - 1] }
+            let inner_h = if height > pad * 2 { height - pad * 2 } else { 1u64 }
+            let ly = pad + inner_h - (last_val * inner_h) / 100
+            sv.void_element("circle", [("cx", "${width - pad}"), ("cy", "${ly}"), ("r", "1.8"), ("fill", "currentColor")])
+        }
     }
-    b.close("svg")
 }
 
 priv fn chart_points(values: Vec<u64>, x0: u64, y0: u64, cw: u64, ch: u64) -> Vec<(u64, u64)> {
+    // Right-align partial histories to `now` across a 12-sample (60m) window.
+    // 12 samples span 11 intervals so the last sample lands exactly on the "now" tick.
     let pts: Vec<(u64, u64)> = []
     let n = values.len()
     if n == 0 { return pts }
+    let slots: u64 = 11
     for i in 0..n {
         let v = if values[i] > 100 { 100u64 } else { values[i] }
-        let x = if n > 1 { x0 + (i * cw) / (n - 1) } else { x0 }
+        let slot = if n <= 12 { 12u64 - n + i } else { i }
+        let x = x0 + (slot * cw) / slots
         let y = y0 + ch - (v * ch) / 100
         pts.push((x, y))
     }
@@ -276,7 +270,7 @@ priv fn chart_points(values: Vec<u64>, x0: u64, y0: u64, cw: u64, ch: u64) -> Ve
 
 /// Chart series renderer: userSpaceOnUse gradient area, hairline grid, dashed
 /// threshold with halo label, evenly spaced -60m..now ticks (zero inline styles).
-pub fn area_chart(mut b: http.HtmlBuf, values: Vec<u64>, tone: str, threshold: u64, aria: str, offline: bool, gid: str) {
+pub fn area_chart(mut b: html.Buffer, values: Vec<u64>, tone: str, threshold: u64, aria: str, offline: bool, gid: str) {
     let x0: u64 = 40
     let y0: u64 = 14
     let cw: u64 = 600
@@ -284,86 +278,85 @@ pub fn area_chart(mut b: http.HtmlBuf, values: Vec<u64>, tone: str, threshold: u
     let bottom = y0 + ch
     let wrap_cls = if offline { "chart-box is-stale" } else { "chart-box" }
     b.open("div", [("class", wrap_cls)])
-    b.open("svg", [("class", "chart-svg"), ("viewBox", "0 0 660 206"), ("role", "img"), ("aria-label", aria.clone())])
+    b.element_with("svg", { t => put_attrs(mut t, [("class", "chart-svg"), ("viewBox", "0 0 660 206"), ("role", "img"), ("aria-label", aria.clone())]) }) { sv =>
+        let grad_id = "grad-${gid}"
+        let stop_cls = "stop-${tone}"
+        sv.element_with("defs", { t => put_attrs(mut t, []) }) { defs =>
+            defs.element_with("linearGradient", { t => put_attrs(mut t, [("id", grad_id.clone()), ("gradientUnits", "userSpaceOnUse"), ("x1", "0"), ("y1", "${y0}"), ("x2", "0"), ("y2", "${bottom}")]) }) { lg =>
+                lg.void_element("stop", [("class", stop_cls.clone()), ("offset", "0"), ("stop-opacity", if tone == "ram" { "0.24" } else { "0.28" })])
+                lg.void_element("stop", [("class", stop_cls.clone()), ("offset", "1"), ("stop-opacity", "0")])
+            }
+        }
 
-    let grad_id = "grad-${gid}"
-    let stop_cls = "stop-${tone}"
-    b.open("defs", [])
-    b.open("linearGradient", [("id", grad_id.clone()), ("gradientUnits", "userSpaceOnUse"), ("x1", "0"), ("y1", "${y0}"), ("x2", "0"), ("y2", "${bottom}")])
-    b.open("stop", [("class", stop_cls.clone()), ("offset", "0"), ("stop-opacity", if tone == "ram" { "0.24" } else { "0.28" })])
-    b.close("stop")
-    b.open("stop", [("class", stop_cls.clone()), ("offset", "1"), ("stop-opacity", "0")])
-    b.close("stop")
-    b.close("linearGradient")
-    b.close("defs")
+        // 1) Area wash underneath grid and threshold so reference lines stay visible.
+        let pts = chart_points(values, x0, y0, cw, ch)
+        if pts.len() >= 2 {
+            let poly_strs: Vec<str> = []
+            for p in pts { poly_strs.push("${p.0},${p.1}") }
+            let line_pts = std.text.join(poly_strs, " ")
+            let first_px = pts[0].0
+            let last_px = pts[pts.len() - 1].0
+            let area_poly = "${first_px},${bottom} ${line_pts} ${last_px},${bottom}"
+            sv.void_element("polygon", [("points", area_poly), ("class", "area-fill ${tone}"), ("fill", "url(#${grad_id})"), ("stroke", "none")])
+        }
 
-    // 1) Area wash underneath grid and threshold so reference lines stay visible.
-    let pts = chart_points(values, x0, y0, cw, ch)
-    if pts.len() > 0 {
-        let poly_strs: Vec<str> = []
-        for p in pts { poly_strs.push("${p.0},${p.1}") }
-        let line_pts = std.text.join(poly_strs, " ")
-        let area_poly = "${x0},${bottom} ${line_pts} ${x0 + cw},${bottom}"
-        b.open("polygon", [("points", area_poly), ("class", "area-fill ${tone}"), ("fill", "url(#${grad_id})"), ("stroke", "none")])
-        b.close("polygon")
+        // 2) Grid + y-axis labels at every grid line.
+        for g in 0..5 {
+            let gy = y0 + (g * ch) / 4
+            sv.void_element("line", [("x1", "${x0}"), ("y1", "${gy}"), ("x2", "${x0 + cw}"), ("y2", "${gy}"), ("class", "chart-grid")])
+        }
+        let y_labels: Vec<(str, u64)> = [("100%", y0), ("75", y0 + ch / 4), ("50", y0 + ch / 2), ("25", y0 + (ch * 3) / 4), ("0", bottom)]
+        for pair in y_labels {
+            sv.element("text", [("x", "${x0 - 8}"), ("y", "${pair.1 + 4}"), ("text-anchor", "end"), ("class", "chart-axis")], pair.0.clone())
+        }
+
+        // 3) Threshold dashed line + halo-protected label on the left.
+        let ty = y0 + ch - (threshold * ch) / 100
+        sv.void_element("line", [("x1", "${x0}"), ("y1", "${ty}"), ("x2", "${x0 + cw}"), ("y2", "${ty}"), ("class", "chart-threshold")])
+        sv.element("text", [("x", "${x0 + 8}"), ("y", "${ty - 7}"), ("text-anchor", "start"), ("class", "chart-axis threshold-label")], "${threshold}% threshold")
+
+        // 4) Stroke line, endpoint dot (or honest empty placeholder).
+        if pts.len() > 0 {
+            if pts.len() >= 2 {
+                let poly_strs: Vec<str> = []
+                for p in pts { poly_strs.push("${p.0},${p.1}") }
+                sv.void_element("polyline", [("points", std.text.join(poly_strs, " ")), ("fill", "none"), ("class", "area-line ${tone}"), ("stroke-width", "2"), ("stroke-linejoin", "round"), ("stroke-linecap", "round")])
+            }
+            let last_p = pts[pts.len() - 1]
+            sv.void_element("circle", [("cx", "${last_p.0}"), ("cy", "${last_p.1}"), ("r", if pts.len() == 1 { "5" } else { "3.5" }), ("class", "area-dot ${tone}")])
+            if pts.len() == 1 {
+                sv.element("text", [("x", "${last_p.0 - 10}"), ("y", "${last_p.1 + 4}"), ("text-anchor", "end"), ("class", "chart-axis")], "1 sample")
+            }
+        } else {
+            sv.element("text", [("x", "${x0 + cw / 2}"), ("y", "${y0 + ch / 2}"), ("text-anchor", "middle"), ("class", "chart-axis")], if offline { "No live telemetry" } else { "No history" })
+        }
+
+        // 5) Wall-clock ticks -60m -45m -30m -15m now (real 5m step grid, DESIGN.md §6.3).
+        let tick_labels: Vec<str> = ["-60m", "-45m", "-30m", "-15m", if offline { "last" } else { "now" }]
+        for k in 0..5 {
+            let x = x0 + (k * cw) / 4
+            let lbl_text = tick_labels[k]
+            sv.element("text", [("x", "${x}"), ("y", "${bottom + 22}"), ("text-anchor", if k == 0 { "start" } else if k == 4 { "end" } else { "middle" }), ("class", "chart-axis")], lbl_text.clone())
+        }
     }
-
-    // 2) Grid + y-axis labels at every grid line.
-    for g in 0..5 {
-        let gy = y0 + (g * ch) / 4
-        b.open("line", [("x1", "${x0}"), ("y1", "${gy}"), ("x2", "${x0 + cw}"), ("y2", "${gy}"), ("class", "chart-grid")])
-        b.close("line")
-    }
-    let y_labels: Vec<(str, u64)> = [("100%", y0), ("75", y0 + ch / 4), ("50", y0 + ch / 2), ("25", y0 + (ch * 3) / 4), ("0", bottom)]
-    for pair in y_labels {
-        b.elem("text", [("x", "${x0 - 8}"), ("y", "${pair.1 + 4}"), ("text-anchor", "end"), ("class", "chart-axis")], pair.0)
-    }
-
-    // 3) Threshold dashed line + halo-protected label on the left.
-    let ty = y0 + ch - (threshold * ch) / 100
-    b.open("line", [("x1", "${x0}"), ("y1", "${ty}"), ("x2", "${x0 + cw}"), ("y2", "${ty}"), ("class", "chart-threshold")])
-    b.close("line")
-    b.elem("text", [("x", "${x0 + 8}"), ("y", "${ty - 7}"), ("text-anchor", "start"), ("class", "chart-axis threshold-label")], "${threshold}% threshold")
-
-    // 4) Stroke line, endpoint dot (or honest empty placeholder).
-    if pts.len() > 0 {
-        let poly_strs: Vec<str> = []
-        for p in pts { poly_strs.push("${p.0},${p.1}") }
-        b.open("polyline", [("points", std.text.join(poly_strs, " ")), ("fill", "none"), ("class", "area-line ${tone}"), ("stroke-width", "2"), ("stroke-linejoin", "round"), ("stroke-linecap", "round")])
-        b.close("polyline")
-        let last_p = pts[pts.len() - 1]
-        b.open("circle", [("cx", "${last_p.0}"), ("cy", "${last_p.1}"), ("r", "3.5"), ("class", "area-dot ${tone}")])
-        b.close("circle")
-    } else {
-        b.elem("text", [("x", "${x0 + cw / 2}"), ("y", "${y0 + ch / 2}"), ("text-anchor", "middle"), ("class", "chart-axis")], if offline { "No telemetry while offline" } else { "No history" })
-    }
-
-    // 5) Evenly spaced time ticks: -60m, -45m, -30m, -15m, now.
-    for k in 0..5 {
-        let x = x0 + (k * cw) / 4
-        let mins = 60 - k * 15
-        let lbl_text = if k == 4 { if offline { "last" } else { "now" } } else { "-${mins}m" }
-        b.elem("text", [("x", "${x}"), ("y", "${bottom + 22}"), ("text-anchor", if k == 0 { "start" } else if k == 4 { "end" } else { "middle" }), ("class", "chart-axis")], lbl_text)
-    }
-    b.close("svg")
     b.close("div")
 }
 
-priv fn chev_svg(mut b: http.HtmlBuf, cls: str, up: bool) {
+priv fn chev_svg(mut b: html.Buffer, cls: str, up: bool) {
     b.open("span", [("class", cls.clone()), ("aria-hidden", "true")])
-    b.open("svg", [("viewBox", "0 0 10 10"), ("fill", "none"), ("stroke", "currentColor"), ("stroke-width", "1.6"), ("stroke-linecap", "round"), ("stroke-linejoin", "round")])
-    if up {
-        svg_path(mut b, "M2 6.5 5 3.5 8 6.5")
-    } else {
-        svg_path(mut b, "M2 3.5 5 6.5 8 3.5")
+    b.element_with("svg", { t => put_attrs(mut t, [("viewBox", "0 0 10 10"), ("fill", "none"), ("stroke", "currentColor"), ("stroke-width", "1.6"), ("stroke-linecap", "round"), ("stroke-linejoin", "round")]) }) { sv =>
+        if up {
+            svg_path(mut sv, "M2 6.5 5 3.5 8 6.5")
+        } else {
+            svg_path(mut sv, "M2 3.5 5 6.5 8 3.5")
+        }
     }
-    b.close("svg")
     b.close("span")
 }
 
 /// Segmented priority control for the server detail inspector
 /// (underline segment strip with crimson active underline; POST buttons keep aria-pressed).
-pub fn pri_seg(mut b: http.HtmlBuf, kind: str, id: str, current: str, return_to: str) {
+pub fn pri_seg(mut b: html.Buffer, kind: str, id: str, current: str, return_to: str) {
     b.open("div", [("class", "pri-seg"), ("role", "group"), ("aria-label", "Set priority")])
     for p in fleet.domain.PRIORITIES {
         b.open("form", [("method", "post"), ("action", "/priorities/set")])
@@ -384,15 +377,15 @@ pub fn pri_seg(mut b: http.HtmlBuf, kind: str, id: str, current: str, return_to:
 /// Compact table priority cell: Blood stamp button opening a native HTML
 /// popover (`popover="auto"`) in the top layer — light-dismiss, Escape close,
 /// one-at-a-time, never clipped by table cells or viewport edges. Zero JS.
-pub fn pri_menu(mut b: http.HtmlBuf, kind: str, id: str, current: str, return_to: str, server_id: str = "") {
-    let pid = "pri-${kind}-${fleet.domain.dom_id(server_id)}-${fleet.domain.dom_id(id)}"
+pub fn pri_menu(mut b: html.Buffer, kind: str, id: str, current: str, return_to: str, server_id: str = "") {
+    let pid = "pri-${kind}-${fleet.domain.dom_id(server_id)}~${fleet.domain.dom_id(id)}"
     b.open("div", [("class", "pri-menu")])
     b.open("button", [("type", "button"), ("class", "pri-trigger"), ("popovertarget", pid.clone()), ("title", "Change priority — ${fleet.domain.priority_label(current)}"), ("aria-label", "Change priority — ${fleet.domain.priority_label(current)}")])
     pri_stamp_seed(mut b, current, id)
     chev_svg(mut b, "pri-chev", false)
     b.close("button")
     b.open("div", [("class", "pri-pop"), ("id", pid.clone()), ("popover", "auto"), ("role", "group"), ("aria-label", "Set priority")])
-    b.elem("div", [("class", "pri-pop-label")], "Set priority")
+    b.element("div", [("class", "pri-pop-label")], "Set priority")
     for p in fleet.domain.PRIORITIES {
         b.open("form", [("method", "post"), ("action", "/priorities/set"), ("class", "pri-pop-form")])
         hidden_input(mut b, "kind", kind)
@@ -403,9 +396,9 @@ pub fn pri_menu(mut b: http.HtmlBuf, kind: str, id: str, current: str, return_to
         let on = current == p
         b.open("button", [("type", "submit"), ("class", if on { "pri-pop-item is-current" } else { "pri-pop-item" }), ("aria-pressed", if on { "true" } else { "false" })])
         pri_stamp(mut b, p)
-        b.elem("span", [("class", "pri-pop-name")], fleet.domain.priority_name(p))
+        b.element("span", [("class", "pri-pop-name")], fleet.domain.priority_name(p))
         if on {
-            b.elem("span", [("class", "pri-pop-check"), ("aria-hidden", "true")], "✓")
+            b.element("span", [("class", "pri-pop-check"), ("aria-hidden", "true")], "✓")
         }
         b.close("button")
         b.close("form")
@@ -426,10 +419,11 @@ priv fn mbar_dec1(t: u64) -> str {
 
 
 /// `MiniBars` bar component: 0-anchored solid bars in a 100x100 viewBox
-/// (`preserveAspectRatio="none"`). When `max_val > 0`, bar heights are exact shares of
-/// `max_val` (e.g. 100 for 0-100% series, group total for count series); `max_val == 0`
-/// scales to the window peak. Zero buckets omitted, min 5-unit floor only for nonzero values.
-pub fn mini_bars(mut b: http.HtmlBuf, spec: SparkSpec) {
+/// (`preserveAspectRatio="xMaxYMax slice"`, trims old values left when tight).
+/// When `max_val > 0`, bar heights are exact shares of `max_val` (e.g. 100 for
+/// 0-100% series, group total for count series); `max_val == 0` scales to the
+/// window peak. Zero buckets omitted, min 5-unit floor only for nonzero values.
+pub fn mini_bars(mut b: html.Buffer, spec: SparkSpec) {
     let values = spec.values.clone()
     if values.len() < 2 { return }
     let start = if values.len() > 28 { values.len() - 28 } else { 0u64 }
@@ -449,52 +443,50 @@ pub fn mini_bars(mut b: http.HtmlBuf, spec: SparkSpec) {
     let pitch_num = 1000u64 + gap_t
     let bw_t = (pitch_num / n) - gap_t
 
-    b.open("svg", [("class", "kpi-bars"), ("viewBox", "0 0 100 100"), ("preserveAspectRatio", "none"), ("fill", "currentColor"), ("role", "img"), ("aria-label", spec.tip.clone())])
-    b.elem("title", [], spec.tip)
-    for k in 0..n {
-        let v = values[start + k]
-        if v == 0 { continue }
-        let q = if max_v > 0 { (v * 1000u64) / max_v } else { 0u64 }
-        let r_pm = if q > 1000 { 1000u64 } else { q }
-        let h_t = if r_pm < 50 { 50u64 } else { r_pm }
-        let y_t = 1000u64 - h_t
-        let x_t = (k * pitch_num + n / 2) / n
-        b.open("rect", [("x", mbar_dec1(x_t)), ("y", mbar_dec1(y_t)), ("width", mbar_dec1(bw_t)), ("height", mbar_dec1(h_t))])
-        b.close("rect")
+    b.element_with("svg", { t => put_attrs(mut t, [("class", "kpi-bars"), ("viewBox", "0 0 100 100"), ("preserveAspectRatio", "xMaxYMax slice"), ("fill", "currentColor"), ("role", "img"), ("aria-label", spec.tip.clone())]) }) { sv =>
+        sv.element("title", [], spec.tip.clone())
+        for k in 0..n {
+            let v = values[start + k]
+            if v == 0 { continue }
+            let q = if max_v > 0 { (v * 1000u64) / max_v } else { 0u64 }
+            let r_pm = if q > 1000 { 1000u64 } else { q }
+            let h_t = if r_pm < 50 { 50u64 } else { r_pm }
+            let y_t = 1000u64 - h_t
+            let x_t = (k * pitch_num + n / 2) / n
+            sv.void_element("rect", [("x", mbar_dec1(x_t)), ("y", mbar_dec1(y_t)), ("width", mbar_dec1(bw_t)), ("height", mbar_dec1(h_t))])
+        }
     }
-    b.close("svg")
 }
 
 /// Clear trend badge: SVG direction arrow + magnitude (absolute count, or `pp`
 /// for percentage-point change), `sr-only` phrase and full-sentence tooltip.
-pub fn trend_badge(mut b: http.HtmlBuf, d: fleet.domain.TrendDelta) {
+pub fn trend_badge(mut b: html.Buffer, d: fleet.domain.TrendDelta) {
     let tcls = if d.tone == "good" { "d-good" } else if d.tone == "bad" { "d-bad" } else { "d-muted" }
     b.open("span", [("class", "delta ${tcls}"), ("title", d.tip.clone())])
     if !d.has_data {
-        b.elem("span", [("class", "sr-only")], "Not enough history")
-        b.elem("span", [], "—")
+        b.element("span", [("class", "sr-only")], "Not enough history")
+        b.element("span", [("aria-hidden", "true")], "—")
     } else if d.dir == "flat" || d.magnitude == 0 {
-        b.elem("span", [("class", "sr-only")], if d.is_pp { "Unchanged (0 percentage points)" } else { "Unchanged" })
-        b.elem("span", [], "0")
+        b.element("span", [("class", "sr-only")], if d.is_pp { "Unchanged (0 percentage points)" } else { "Unchanged" })
+        b.element("span", [("aria-hidden", "true")], "0")
         if d.is_pp {
-            b.elem("span", [("class", "pp-unit"), ("aria-hidden", "true")], "pp")
+            b.element("span", [("class", "pp-unit"), ("aria-hidden", "true")], "pp")
         }
     } else {
         let acls = if d.dir == "up" { "delta-arrow is-up" } else { "delta-arrow" }
-        b.open("svg", [("class", acls), ("viewBox", "0 0 10 10"), ("width", "10"), ("height", "10"), ("fill", "none"), ("stroke", "currentColor"), ("stroke-width", "1.6"), ("stroke-linecap", "round"), ("stroke-linejoin", "round"), ("aria-hidden", "true")])
-        b.open("path", [("d", "M5 1.5v7M2.3 6 5 8.7 7.7 6")])
-        b.close("path")
-        b.close("svg")
-        b.elem("span", [("class", "sr-only")], "${d.dir} ${d.magnitude} ${d.unit}")
-        b.elem("span", [], "${d.magnitude}")
+        b.element_with("svg", { t => put_attrs(mut t, [("class", acls.clone()), ("viewBox", "0 0 10 10"), ("width", "10"), ("height", "10"), ("fill", "none"), ("stroke", "currentColor"), ("stroke-width", "1.6"), ("stroke-linecap", "round"), ("stroke-linejoin", "round"), ("aria-hidden", "true")]) }) { sv =>
+            sv.void_element("path", [("d", "M5 1.5v7M2.3 6 5 8.7 7.7 6")])
+        }
+        b.element("span", [("class", "sr-only")], "${d.dir} ${d.magnitude} ${d.unit}")
+        b.element("span", [("aria-hidden", "true")], "${d.magnitude}")
         if d.is_pp {
-            b.elem("span", [("class", "pp-unit"), ("aria-hidden", "true")], "pp")
+            b.element("span", [("class", "pp-unit"), ("aria-hidden", "true")], "pp")
         }
     }
     b.close("span")
 }
 
-pub fn sort_th(mut b: http.HtmlBuf, label: str, key: str, f: fleet.domain.Filter, href: str, numeric: bool, extra_cls: str = "", natural_desc: bool = false) {
+priv fn sort_th(mut b: html.Buffer, label: str, key: str, f: fleet.domain.Filter, href: str, numeric: bool, extra_cls: str = "", natural_desc: bool = false) {
     let active = f.sort == key || (f.sort.len() == 0 && key == "priority")
     let link_cls = if active { "sort-link is-sorted" } else { "sort-link" }
     let is_desc = if active { f.dir == "desc" } else { natural_desc }
@@ -506,7 +498,7 @@ pub fn sort_th(mut b: http.HtmlBuf, label: str, key: str, f: fleet.domain.Filter
     }
     b.open("th", attrs)
     b.open("a", [("class", link_cls), ("href", href.clone())])
-    b.elem("span", [], label)
+    b.element("span", [], label)
     chev_svg(mut b, if is_desc { "sort-arrow is-desc" } else { "sort-arrow" }, true)
     b.close("a")
     b.close("th")
@@ -515,38 +507,38 @@ pub fn sort_th(mut b: http.HtmlBuf, label: str, key: str, f: fleet.domain.Filter
 /// Filter group (plain, non-collapsible): only the outer Filters component
 /// collapses via its header button. Inner groups show label, optional selected
 /// count badge and checkbox rows directly.
-pub fn checkbox_group(mut b: http.HtmlBuf, name: str, title: str, options: Vec<fleet.domain.FacetOption>) {
+pub fn checkbox_group(mut b: html.Buffer, name: str, title: str, options: Vec<fleet.domain.FacetOption>) {
     let selected_count: u64 = 0
     for opt in options {
         if opt.checked { selected_count += 1 }
     }
     b.open("div", [("class", "f-group"), ("role", "group"), ("aria-label", title.clone())])
     b.open("div", [("class", "f-group-head")])
-    b.elem("span", [("class", "f-group-label")], title)
+    b.element("span", [("class", "f-group-label")], title)
     if selected_count > 0 {
-        b.elem("span", [("class", "badge muted")], "${selected_count}")
+        b.element("span", [("class", "badge muted")], "${selected_count}")
     }
     b.close("div")
     b.open("div", [("class", "f-opts")])
     for opt in options {
         b.open("label", [("class", "check-row")])
         if opt.checked {
-            b.void_elem("input", [("type", "checkbox"), ("name", name.clone()), ("value", opt.value.clone()), ("checked", "checked")])
+            b.void_element("input", [("type", "checkbox"), ("name", name.clone()), ("value", opt.value.clone()), ("checked", "checked")])
         } else {
-            b.void_elem("input", [("type", "checkbox"), ("name", name.clone()), ("value", opt.value.clone())])
+            b.void_element("input", [("type", "checkbox"), ("name", name.clone()), ("value", opt.value.clone())])
         }
-        b.elem("span", [("class", "check-label")], opt.label)
-        b.elem("span", [("class", "check-count")], "${opt.count}")
+        b.element("span", [("class", "check-label"), ("title", opt.label.clone())], opt.label)
+        b.element("span", [("class", "check-count")], "${opt.count}")
         b.close("label")
     }
     b.close("div")
     b.close("div")
 }
 
-/// Multi-select checklist dropdown (zero JS): <details> popover containing
+/// Multi-select checklist dropdown (zero JS): native [popover] panel containing
 /// checkboxes inside the page's GET filter form, with Select all / Clear links
 /// and an Apply button that submits the checked items together.
-pub fn select_dd(mut b: http.HtmlBuf, name: str, title: str, all_label: str, options: Vec<fleet.domain.FacetOption>, clear_href: str, all_href: str) {
+pub fn select_dd(mut b: html.Buffer, name: str, title: str, all_label: str, options: Vec<fleet.domain.FacetOption>, clear_href: str, all_href: str) {
     let sel_labels: Vec<str> = []
     for opt in options {
         if opt.checked { sel_labels.push(opt.label.clone()) }
@@ -566,17 +558,17 @@ pub fn select_dd(mut b: http.HtmlBuf, name: str, title: str, all_label: str, opt
     let pid = "fdd-pop-${name}"
 
     b.open("div", [("class", "f-select-group")])
-    b.elem("span", [("class", "f-select-label")], title)
+    b.element("span", [("class", "f-select-label")], title)
     b.open("div", [("class", "filter-dd")])
     b.open("button", [("type", "button"), ("class", trig_cls), ("popovertarget", pid.clone()), ("aria-label", "${title}: ${summary_text}"), ("title", if is_all { all_label.clone() } else { full_list })])
-    b.elem("span", [("class", "filter-dd-val")], summary_text)
+    b.element("span", [("class", "filter-dd-val")], summary_text)
     chev_svg(mut b, "filter-dd-chev", false)
     b.close("button")
 
     // Top-layer popover: checkboxes remain DOM descendants of the outer GET form.
     b.open("div", [("class", "filter-dd-panel"), ("id", pid.clone()), ("popover", "auto"), ("role", "group"), ("aria-label", title.clone())])
     b.open("div", [("class", "filter-dd-head")])
-    b.elem("span", [("class", "filter-dd-count")], if is_all { all_label.clone() } else { "${sel_n} selected" })
+    b.element("span", [("class", "filter-dd-count")], if is_all { all_label.clone() } else { "${sel_n} selected" })
     b.open("div", [("class", "filter-dd-links")])
     b.open("a", [("class", "link-btn muted-link"), ("href", all_href.clone())])
     b.text("All")
@@ -591,12 +583,12 @@ pub fn select_dd(mut b: http.HtmlBuf, name: str, title: str, all_label: str, opt
     for opt in options {
         b.open("label", [("class", "check-row")])
         if opt.checked {
-            b.void_elem("input", [("type", "checkbox"), ("name", name.clone()), ("value", opt.value.clone()), ("checked", "checked")])
+            b.void_element("input", [("type", "checkbox"), ("name", name.clone()), ("value", opt.value.clone()), ("checked", "checked")])
         } else {
-            b.void_elem("input", [("type", "checkbox"), ("name", name.clone()), ("value", opt.value.clone())])
+            b.void_element("input", [("type", "checkbox"), ("name", name.clone()), ("value", opt.value.clone())])
         }
-        b.elem("span", [("class", "check-label")], opt.label)
-        b.elem("span", [("class", "check-count")], "${opt.count}")
+        b.element("span", [("class", "check-label"), ("title", opt.label.clone())], opt.label)
+        b.element("span", [("class", "check-count")], "${opt.count}")
         b.close("label")
     }
     b.close("div")
@@ -611,16 +603,12 @@ pub fn select_dd(mut b: http.HtmlBuf, name: str, title: str, all_label: str, opt
     b.close("div")
 }
 
-/// Server checklist dropdown with native type-to-filter (zero JavaScript).
-///
-/// The search input and Filter button reference `picker_form_id` (a standalone
-/// GET <form> outside the main filter form) via HTML's `form` attribute, so forms
-/// never nest. Submitting it reloads with `fq` set and this `<details open>` so
-/// matching checkboxes stay visible; previously applied `server` selections are
-/// carried in the picker form's hidden keepers. Checking boxes and pressing
-/// `Apply selection` submits the outer main filter form (which omits `fq`),
-/// applying all checked servers and closing the dropdown.
-pub fn server_dd(mut b: http.HtmlBuf, picker_form_id: str, title: str, all_label: str, fq: str, open_flag: bool, full_options: Vec<fleet.domain.FacetOption>, clear_href: str, all_href: str, clear_fq_href: str) {
+/// Server checklist dropdown with native type-to-filter (zero JS).
+/// `<details>` checklist in the outer GET form + external `picker_form_id` GET form
+/// (HTML `form` attr, no nesting) for `fq` narrowing; hidden `server` keepers preserve
+/// selections outside the narrowed list. `Apply selection` submits the outer form;
+/// `Done` closes the panel. At most 100 checkboxes + narrow hint.
+pub fn server_dd(mut b: html.Buffer, picker_form_id: str, title: str, all_label: str, fq: str, open_flag: bool, full_options: Vec<fleet.domain.FacetOption>, clear_href: str, all_href: str, clear_fq_href: str) {
     let sel_labels: Vec<str> = []
     for opt in full_options {
         if opt.checked { sel_labels.push(opt.label.clone()) }
@@ -638,22 +626,23 @@ pub fn server_dd(mut b: http.HtmlBuf, picker_form_id: str, title: str, all_label
     let full_list = std.text.join(sel_labels, ", ")
     let trig_cls = if !is_all { "filter-dd-trigger is-set" } else { "filter-dd-trigger" }
     let shown = fleet.domain.filter_facet_options(full_options, fq)
+    let limit = if shown.len() < 100 { shown.len() } else { 100u64 }
 
     b.open("div", [("class", "f-select-group")])
-    b.elem("span", [("class", "f-select-label")], title)
+    b.element("span", [("class", "f-select-label")], title)
     if open_flag {
         b.open("details", [("class", "filter-dd filter-dd-native"), ("open", "open")])
     } else {
         b.open("details", [("class", "filter-dd filter-dd-native")])
     }
     b.open("summary", [("class", trig_cls), ("aria-label", "${title}: ${summary_text}"), ("title", if is_all { all_label.clone() } else { full_list })])
-    b.elem("span", [("class", "filter-dd-val")], summary_text)
+    b.element("span", [("class", "filter-dd-val")], summary_text)
     chev_svg(mut b, "filter-dd-chev", false)
     b.close("summary")
 
     b.open("div", [("class", "filter-dd-panel filter-dd-native-panel")])
     b.open("div", [("class", "filter-dd-head")])
-    b.elem("span", [("class", "filter-dd-count")], if is_all { all_label.clone() } else { "${sel_n} selected" })
+    b.element("span", [("class", "filter-dd-count")], if is_all { all_label.clone() } else { "${sel_n} selected" })
     b.open("div", [("class", "filter-dd-links")])
     b.open("a", [("class", "link-btn muted-link"), ("href", all_href.clone()), ("title", "Select all servers")])
     b.text("All")
@@ -664,68 +653,92 @@ pub fn server_dd(mut b: http.HtmlBuf, picker_form_id: str, title: str, all_label
     b.close("div")
     b.close("div")
 
-    // Type-to-filter search row — belongs to picker_form_id via `form` attribute.
-    b.open("div", [("class", "dd-filter-row"), ("role", "search")])
+    // Type-to-narrow row — belongs to picker_form_id via `form` attribute.
+    b.open("div", [("class", "dd-filter-row")])
     b.open("label", [("class", "sr-only"), ("for", "fq-input-server")])
-    b.text("Type to filter servers in checklist")
+    b.text("Type to narrow servers in checklist")
     b.close("label")
-    b.void_elem("input", [("type", "search"), ("id", "fq-input-server"), ("class", "dd-filter-input"), ("name", "fq"), ("form", picker_form_id.clone()), ("value", fq.clone()), ("placeholder", "Type server name…"), ("autocomplete", "off")])
+    b.void_element("input", [("type", "search"), ("id", "fq-input-server"), ("class", "dd-filter-input"), ("name", "fq"), ("form", picker_form_id.clone()), ("value", fq.clone()), ("placeholder", "Type server name…"), ("autocomplete", "off")])
     b.open("button", [("type", "submit"), ("form", picker_form_id.clone()), ("class", "btn btn-xs")])
-    b.text("Filter")
+    b.text("Narrow")
     b.close("button")
     b.close("div")
+
+    // Apply + Done above the checkbox list.
+    b.open("div", [("class", "filter-dd-foot dd-apply-top")])
+    b.open("div", [("class", "dd-apply-row")])
+    b.open("button", [("type", "submit"), ("class", "btn btn-sm dd-apply-btn")])
+    b.text("Apply selection")
+    b.close("button")
+    b.open("a", [("class", "btn btn-outline btn-sm"), ("href", clear_fq_href.clone()), ("title", "Close server dropdown")])
+    b.text("Done")
+    b.close("a")
+    b.close("div")
+    b.close("div")
+
+    // Hidden keepers for selected servers NOT rendered as checkboxes (outside fq / beyond 100 cap),
+    // so Apply selection never drops selections hidden by the text narrowing.
+    let rendered_vals: Vec<str> = []
+    for i in 0..limit {
+        let opt = shown[i].clone()
+        rendered_vals.push(opt.value.clone())
+    }
+    for opt in full_options {
+        if opt.checked && !rendered_vals.contains(opt.value) {
+            hidden_input(mut b, "server", opt.value)
+        }
+    }
 
     b.open("div", [("class", "filter-dd-list")])
     if shown.len() == 0 {
         b.open("div", [("class", "dd-empty")])
-        b.elem("div", [], "No servers match \"${fq}\".")
+        b.element("div", [], "No servers match \"${fq}\".")
         b.open("a", [("class", "link-btn"), ("href", clear_fq_href.clone())])
         b.text("Show all servers")
         b.close("a")
         b.close("div")
     } else {
-        for opt in shown {
+        for i in 0..limit {
+            let opt = shown[i].clone()
             b.open("label", [("class", "check-row")])
             if opt.checked {
-                b.void_elem("input", [("type", "checkbox"), ("name", "server"), ("value", opt.value.clone()), ("checked", "checked")])
+                b.void_element("input", [("type", "checkbox"), ("name", "server"), ("value", opt.value.clone()), ("checked", "checked")])
             } else {
-                b.void_elem("input", [("type", "checkbox"), ("name", "server"), ("value", opt.value.clone())])
+                b.void_element("input", [("type", "checkbox"), ("name", "server"), ("value", opt.value.clone())])
             }
-            b.elem("span", [("class", "check-label")], opt.label)
-            b.elem("span", [("class", "check-count")], "${opt.count}")
+            b.element("span", [("class", "check-label"), ("title", opt.label.clone())], opt.label)
+            b.element("span", [("class", "check-count")], "${opt.count}")
             b.close("label")
         }
+        if shown.len() > 100 {
+            b.element("div", [("class", "filter-dd-hint")], "Showing first 100 of ${shown.len()} matches · narrow to see more")
+        }
     }
-    b.close("div")
-
-    b.open("div", [("class", "filter-dd-foot")])
-    b.elem("div", [("class", "filter-dd-hint")], "Type to narrow, check items, then Apply")
-    b.open("button", [("type", "submit"), ("class", "btn btn-sm w-full")])
-    b.text("Apply selection")
-    b.close("button")
     b.close("div")
     b.close("div")
     b.close("details")
     b.close("div")
 }
 
-pub fn empty_state(mut b: http.HtmlBuf, title: str, message: str, clear_href: str, action_label: str = "Clear filters") {
+pub fn empty_state(mut b: html.Buffer, title: str, message: str, clear_href: str, action_label: str = "Clear filters", icon_name: str = "search", show_action: bool = true) {
     b.open("div", [("class", "empty-box")])
-    icon(mut b, "search", "icon")
-    b.elem("strong", [], title)
-    b.elem("span", [("class", "empty-msg")], message)
-    b.open("a", [("class", "btn btn-outline btn-sm"), ("href", clear_href.clone())])
-    b.text(action_label)
-    b.close("a")
+    icon(mut b, icon_name, "icon")
+    b.element("strong", [], title)
+    b.element("span", [("class", "empty-msg")], message)
+    if show_action {
+        b.open("a", [("class", "btn btn-outline btn-sm"), ("href", clear_href.clone())])
+        b.text(action_label)
+        b.close("a")
+    }
     b.close("div")
 }
 
-pub fn group_band_row(mut b: http.HtmlBuf, label: str, count: u64, cols: u64) {
+pub fn group_band_row(mut b: html.Buffer, label: str, count: u64, cols: u64) {
     b.open("tr", [("class", "tbl-group-row")])
     b.open("td", [("colspan", "${cols}")])
     b.open("div", [("class", "group-cell")])
-    b.elem("span", [("class", "group-label")], label)
-    b.elem("span", [("class", "badge muted")], "${count}")
+    b.element("span", [("class", "group-label")], label)
+    b.element("span", [("class", "badge muted")], "${count}")
     b.close("div")
     b.close("td")
     b.close("tr")

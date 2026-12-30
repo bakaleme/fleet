@@ -7,6 +7,7 @@ prototype/fleet
 # Local runtime state and operator overrides (never commit)
 data/
 local-overrides.toml
+*.db*
 *.bak
 
 # Secrets

@@ -13,7 +13,7 @@ pub struct Filter {
     pub priority: str = ""
     pub level: str = ""
     pub kind: str = ""
-    pub sgroup: str = ""
+    pub sgroups: Vec<str> = []
     pub server: str = ""
     pub tag: str = ""
     pub group: str = "group"
@@ -24,7 +24,110 @@ pub struct Filter {
     pub open_dd: str = ""
     pub theme: str = ""
     pub data_mode: str = "" // dev-only fixture mode ("" or "demo" = off/demo; set only via FLEET_DEV_DATA_SWITCH=1)
+    pub page: u64 = 1
+    pub dsort: str = ""
+    pub ddir: str = "asc"
 }
+
+pub const ISSUE_WINDOW_MIN: u64 = 10080
+
+@derive(std.Json)
+pub struct IssueServerStat {
+    pub server_id: str
+    pub server_name: str
+    pub count: u64
+    pub newest_age_min: u64
+    pub crit_n: u64
+    pub svc_stop_n: u64
+    pub disk_low_n: u64
+    pub offline: bool
+    pub priority: str
+}
+
+/// Week-idle reset rule: no issue seen for more than window_min resets count to 0.
+pub fn reset_idle_count(count: u64, last_seen_min: u64, window_min: u64) -> u64 {
+    if last_seen_min > window_min { 0u64 } else { count }
+}
+
+/// Top servers with repeated/active issues inside a rolling window (default 7 days = 10,080 min).
+/// Pure domain over real Alert ages — never fabricates history. Sorted by count desc, critical
+/// count desc, priority, most recent issue first, then server_id. Idle items reset out.
+pub fn top_repeat_issue_servers(alerts: Vec<Alert>, window_min: u64, limit: u64) -> Vec<IssueServerStat> {
+    let stats: Vec<IssueServerStat> = []
+    for a in alerts {
+        if a.since_minutes > window_min { continue }
+        let found = false
+        let idx: u64 = 0
+        for i in 0..stats.len() {
+            if !found && stats[i].server_id == a.server_id {
+                found = true
+                idx = i
+            }
+        }
+        if found {
+            stats[idx].count += 1
+            if a.severity == "critical" { stats[idx].crit_n += 1 }
+            if a.kind == "service-stopped" { stats[idx].svc_stop_n += 1 }
+            if a.kind == "disk-space" { stats[idx].disk_low_n += 1 }
+            if a.kind == "server-offline" { stats[idx].offline = true }
+            if a.since_minutes < stats[idx].newest_age_min { stats[idx].newest_age_min = a.since_minutes }
+            if priority_rank(a.priority) < priority_rank(stats[idx].priority) { stats[idx].priority = a.priority.clone() }
+        } else {
+            stats.push(IssueServerStat {
+                server_id: a.server_id.clone(),
+                server_name: a.server_name.clone(),
+                count: reset_idle_count(1u64, a.since_minutes, window_min),
+                newest_age_min: a.since_minutes,
+                crit_n: if a.severity == "critical" { 1u64 } else { 0u64 },
+                svc_stop_n: if a.kind == "service-stopped" { 1u64 } else { 0u64 },
+                disk_low_n: if a.kind == "disk-space" { 1u64 } else { 0u64 },
+                offline: a.kind == "server-offline",
+                priority: a.priority.clone(),
+            })
+        }
+    }
+    let live: Vec<IssueServerStat> = []
+    for st in move stats {
+        if st.count > 0 { live.push(st) }
+    }
+    live.sort_by { a, b => {
+        let by_count = b.count.cmp(a.count)
+        if by_count != .Equal { return by_count }
+        let by_crit = b.crit_n.cmp(a.crit_n)
+        if by_crit != .Equal { return by_crit }
+        let by_pri = priority_rank(a.priority).cmp(priority_rank(b.priority))
+        if by_pri != .Equal { return by_pri }
+        let by_age = a.newest_age_min.cmp(b.newest_age_min)
+        if by_age != .Equal { return by_age }
+        a.server_id.cmp(b.server_id)
+    }}
+    let take = if live.len() < limit { live.len() } else { limit }
+    let res: Vec<IssueServerStat> = []
+    for i in 0..take {
+        res.push(live[i].clone())
+    }
+    res
+}
+
+/// Maps pure issue-window stats into store/view rows (used by InMemory layer and fixture views).
+pub fn top_repeat_from_alerts(alerts: Vec<Alert>, limit: u64) -> Vec<IssueRepeatRow> {
+    let stats = top_repeat_issue_servers(alerts, ISSUE_WINDOW_MIN, limit)
+    let out: Vec<IssueRepeatRow> = []
+    for st in stats {
+        out.push(IssueRepeatRow {
+            server_id: st.server_id.clone(),
+            server_name: st.server_name.clone(),
+            count: st.count,
+            age_min: st.newest_age_min,
+            svc_n: st.svc_stop_n,
+            disk_n: st.disk_low_n,
+            offline: st.offline,
+        })
+    }
+    out
+}
+
+pub const PAGE_SIZE: u64 = 100
 
 pub struct GroupCount {
     pub name: str
@@ -101,6 +204,91 @@ pub fn csv_toggle(selected: str, value: str) -> str {
     }
     if !found { kept.push(value.clone()) }
     std.text.join(kept, ",")
+}
+
+/// Exact membership test for group facets (group named "all"/"*" is ordinary, never wildcard).
+pub fn sgroup_selected(selected: [str], group_name: str) -> bool {
+    for t in selected {
+        if t == group_name { return true }
+    }
+    false
+}
+
+/// Exact group filter match (empty selection = pass all; no "all" wildcard).
+pub fn sgroup_matches(group_name: str, selected: [str]) -> bool {
+    if selected.len() == 0 { return true }
+    sgroup_selected(selected, group_name)
+}
+
+/// Returns a new exact group list with `value` toggled in/out.
+pub fn sgroup_toggle_list(selected: [str], value: str) -> Vec<str> {
+    let kept: Vec<str> = []
+    let v: view str = std.text.trim_view(value)
+    if v.len() == 0 {
+        for t in selected { kept.push(t.clone()) }
+        return kept
+    }
+    let exists_already = false
+    for t in selected {
+        if t == v { exists_already = true } else { kept.push(t.clone()) }
+    }
+    if !exists_already { kept.push(v.to_owned()) }
+    kept
+}
+
+/// Clamped 100-per-page window returning (page, total_pages, start_idx, end_idx).
+pub fn page_window(total: u64, requested_page: u64) -> (u64, u64, u64, u64) {
+    if total == 0 { return (1u64, 1u64, 0u64, 0u64) }
+    let total_pages = (total + PAGE_SIZE - 1) / PAGE_SIZE
+    let page = if requested_page < 1 { 1u64 } else if requested_page > total_pages { total_pages } else { requested_page }
+    let start = (page - 1) * PAGE_SIZE
+    let end = if start + PAGE_SIZE < total { start + PAGE_SIZE } else { total }
+    (page, total_pages, start, end)
+}
+
+priv fn qp_min(a: u64, b: u64) -> u64 {
+    if a < b { a } else { b }
+}
+
+/// Sliver-safe 4-way share partition (crit, warn, unknown, ok) summing to exact `slots`.
+/// Every nonzero count gets >=1 slot (when slots >= 4); `t == 0` draws zero slots (never fake full bars).
+pub fn share_slots4(a: u64, b: u64, u: u64, t: u64, slots: u64) -> (u64, u64, u64, u64) {
+    if t == 0 || slots == 0 { return (0, 0, 0, 0) }
+    let ia = qp_min(slots, (a * slots + t / 2) / t)
+    let rem1 = slots - ia
+    let ib = qp_min(rem1, (b * slots + t / 2) / t)
+    let rem2 = rem1 - ib
+    let iu = qp_min(rem2, (u * slots + t / 2) / t)
+    let cnts: Vec<u64> = [a, b, u]
+    let sls: Vec<u64> = [ia, ib, iu]
+    if slots >= 3 {
+        for i in 0..3u64 {
+            if cnts[i] > 0 && sls[i] == 0 {
+                let used = sls[0] + sls[1] + sls[2]
+                if used < slots {
+                    sls[i] = 1
+                } else {
+                    let found_donor = false
+                    let donor_idx: u64 = 0
+                    let best_v: u64 = 0
+                    for j in 0..3u64 {
+                        let min_keep: u64 = if cnts[j] > 0 { 1u64 } else { 0u64 }
+                        if j != i && sls[j] > min_keep && sls[j] > best_v {
+                            found_donor = true
+                            donor_idx = j
+                            best_v = sls[j]
+                        }
+                    }
+                    if found_donor {
+                        sls[donor_idx] -= 1
+                        sls[i] = 1
+                    }
+                }
+            }
+        }
+    }
+    let uok = slots - (sls[0] + sls[1] + sls[2])
+    (sls[0], sls[1], sls[2], uok)
 }
 
 pub fn server_group_for(fl: Fleet, server_id: str) -> str {
@@ -303,12 +491,12 @@ pub fn filter_facet_options(options: Vec<FacetOption>, needle: str) -> Vec<Facet
     out
 }
 
-pub fn filter_servers(fl: Fleet, query: str, status: str, priority: str, sgroup: str = "", sort_key: str = "priority", dir: str = "asc", tag: str = "") -> Vec<Server> {
+pub fn filter_servers(fl: Fleet, query: str, status: str, priority: str, sgroups: Vec<str> = [], sort_key: str = "priority", dir: str = "asc", tag: str = "") -> Vec<Server> {
     let out: Vec<Server> = []
     for server in fl.servers {
         if !matches_multi(server.status, status) { continue }
         if !matches_multi(server.priority, priority) { continue }
-        if sgroup.trim().len() > 0 && !matches_multi(main_tag(server), sgroup) { continue }
+        if !sgroup_matches(main_tag(server), sgroups) { continue }
         if !tags_match(server.tags, tag) { continue }
         let sg = main_tag(server)
         let haystack = "${server.name} ${server.role} ${sg} ${server.os} ${server.location} ${server.ip} ${server.id} ${server.status} ${tags_text(server.tags)}"
@@ -366,13 +554,13 @@ priv fn server_health_rank(s: Server) -> u64 {
     if s.status == "offline" { 0 } else if s.status == "warning" { 1 } else { 2 }
 }
 
-pub fn filter_services(fl: Fleet, query: str, status: str, priority: str, server_id: str, sgroup: str = "", sort_key: str = "priority", dir: str = "asc", tag: str = "") -> Vec<Service> {
+pub fn filter_services(fl: Fleet, query: str, status: str, priority: str, server_id: str, sgroups: Vec<str> = [], sort_key: str = "priority", dir: str = "asc", tag: str = "") -> Vec<Service> {
     let out: Vec<Service> = []
     for service in fl.services {
         if !matches_multi(service.server_id, server_id) { continue }
         if !matches_multi(service.status, status) { continue }
         if !matches_multi(service.priority, priority) { continue }
-        if sgroup.trim().len() > 0 && !matches_multi(server_group_for(fl, service.server_id), sgroup) { continue }
+        if !sgroup_matches(server_group_for(fl, service.server_id), sgroups) { continue }
         if !tags_match(server_tags_for(fl, service.server_id), tag) { continue }
         let sname = server_name_for(fl, service.server_id)
         let haystack = "${service.name} ${service.display_name} ${service.status} ${service.start_type} ${service.priority} ${sname} ${tags_text(server_tags_for(fl, service.server_id))}"
@@ -406,14 +594,14 @@ pub fn filter_services(fl: Fleet, query: str, status: str, priority: str, server
     out
 }
 
-pub fn filter_disks(fl: Fleet, query: str, level: str, priority: str, server_id: str, sgroup: str = "", sort_key: str = "priority", dir: str = "asc", tag: str = "") -> Vec<Disk> {
+pub fn filter_disks(fl: Fleet, query: str, level: str, priority: str, server_id: str, sgroups: Vec<str> = [], sort_key: str = "priority", dir: str = "asc", tag: str = "") -> Vec<Disk> {
     let out: Vec<Disk> = []
     for disk in fl.disks {
         if !matches_multi(disk.server_id, server_id) { continue }
         if !matches_multi(disk.priority, priority) { continue }
         let dl = disk_level_for(disk)
         if !matches_multi(dl, level) { continue }
-        if sgroup.trim().len() > 0 && !matches_multi(server_group_for(fl, disk.server_id), sgroup) { continue }
+        if !sgroup_matches(server_group_for(fl, disk.server_id), sgroups) { continue }
         if !tags_match(server_tags_for(fl, disk.server_id), tag) { continue }
         let sname = server_name_for(fl, disk.server_id)
         let haystack = "${disk.letter}: ${disk.letter} ${disk.label} ${disk.priority} ${dl} ${sname} ${tags_text(server_tags_for(fl, disk.server_id))}"
@@ -479,15 +667,15 @@ pub fn filter_alerts(alerts: Vec<Alert>, query: str, priority: str, severity: st
 }
 
 pub fn query_servers(fl: Fleet, f: Filter) -> Vec<Server> {
-    filter_servers(fl, f.q, f.status, f.priority, f.sgroup, f.sort, f.dir, f.tag)
+    filter_servers(fl, f.q, f.status, f.priority, f.sgroups, f.sort, f.dir, f.tag)
 }
 
 pub fn query_services(fl: Fleet, f: Filter) -> Vec<Service> {
-    filter_services(fl, f.q, f.status, f.priority, f.server, f.sgroup, f.sort, f.dir, f.tag)
+    filter_services(fl, f.q, f.status, f.priority, f.server, f.sgroups, f.sort, f.dir, f.tag)
 }
 
 pub fn query_disks(fl: Fleet, f: Filter) -> Vec<Disk> {
-    filter_disks(fl, f.q, f.level, f.priority, f.server, f.sgroup, f.sort, f.dir, f.tag)
+    filter_disks(fl, f.q, f.level, f.priority, f.server, f.sgroups, f.sort, f.dir, f.tag)
 }
 
 pub fn query_alerts(fl: Fleet, alerts: Vec<Alert>, f: Filter) -> Vec<Alert> {
@@ -594,18 +782,18 @@ pub fn alert_priority_facets(fl: Fleet, alerts: Vec<Alert>, f: Filter) -> Vec<Fa
     priority_facets_for(pairs, f.priority)
 }
 
-pub fn group_facets_for(groups: Vec<GroupCount>, selected: str) -> Vec<FacetOption> {
+pub fn group_facets_for(groups: Vec<GroupCount>, selected: Vec<str>) -> Vec<FacetOption> {
     let out: Vec<FacetOption> = []
     for gr in groups {
-        out.push(make_facet(gr.name, gr.name, gr.count, selected))
+        out.push(FacetOption { value: gr.name.clone(), label: gr.name.clone(), count: gr.count, checked: sgroup_selected(selected, gr.name) })
     }
     out
 }
 
 pub fn server_group_facets(fl: Fleet, f: Filter) -> Vec<FacetOption> {
     let g = f.clone()
-    g.sgroup = ""
-    group_facets_for(collect_server_groups(query_servers(fl, g)), f.sgroup)
+    g.sgroups = []
+    group_facets_for(collect_server_groups(query_servers(fl, g)), f.sgroups)
 }
 
 fn group_counts_from_pairs(pairs: Vec<str>) -> Vec<GroupCount> {
@@ -625,10 +813,10 @@ fn group_counts_from_pairs(pairs: Vec<str>) -> Vec<GroupCount> {
     out
 }
 
-fn nonempty_groups(groups: Vec<GroupCount>, selected: str) -> Vec<GroupCount> {
+fn nonempty_groups(groups: Vec<GroupCount>, selected: Vec<str>) -> Vec<GroupCount> {
     let out: Vec<GroupCount> = []
     for g in groups {
-        if g.count > 0 || csv_contains(selected, g.name) { out.push(g.clone()) }
+        if g.count > 0 || sgroup_selected(selected, g.name) { out.push(g.clone()) }
     }
     out
 }
@@ -639,18 +827,18 @@ pub fn server_group_select_facets(fl: Fleet, f: Filter) -> Vec<FacetOption> {
 
 pub fn service_group_facets(fl: Fleet, f: Filter) -> Vec<FacetOption> {
     let g = f.clone()
-    g.sgroup = ""
+    g.sgroups = []
     let pairs: Vec<str> = []
     for s in query_services(fl, g) { pairs.push(server_group_for(fl, s.server_id)) }
-    group_facets_for(nonempty_groups(group_counts_from_pairs(pairs), f.sgroup), f.sgroup)
+    group_facets_for(nonempty_groups(group_counts_from_pairs(pairs), f.sgroups), f.sgroups)
 }
 
 pub fn disk_group_facets(fl: Fleet, f: Filter) -> Vec<FacetOption> {
     let g = f.clone()
-    g.sgroup = ""
+    g.sgroups = []
     let pairs: Vec<str> = []
     for d in query_disks(fl, g) { pairs.push(server_group_for(fl, d.server_id)) }
-    group_facets_for(nonempty_groups(group_counts_from_pairs(pairs), f.sgroup), f.sgroup)
+    group_facets_for(nonempty_groups(group_counts_from_pairs(pairs), f.sgroups), f.sgroups)
 }
 
 pub fn service_server_select_facets(fl: Fleet, f: Filter) -> Vec<FacetOption> {
@@ -836,6 +1024,50 @@ pub fn fleet_series(fl: Fleet, metric: str) -> Vec<u64> {
     series_for_members(fl.servers, metric)
 }
 
+priv fn tick_seed(text: str) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    for i in 0..text.len() {
+        h ^= text.byte(i).to_u64()
+        h = h.wrapping_mul(1099511628211u64)
+    }
+    h
+}
+
+priv fn tick_lcg(state: u64) -> u64 {
+    state.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+}
+
+priv fn nudge_pct(cur: u64, seed: str, lo: u64, hi: u64) -> u64 {
+    let st = tick_lcg(tick_seed(seed))
+    let step = (st >> 33) % 5u64
+    let next = if (st & 1u64) == 0u64 {
+        cur + step
+    } else {
+        if step > cur { 0u64 } else { cur - step }
+    }
+    let next = if next < lo { lo } else { next }
+    if next > hi { hi } else { next }
+}
+
+/// Simulate one live refresh tick: nudge reachable server metrics/history and
+/// recompute fleet KPI histories. Deterministic inputs produce stable tests;
+/// each call changes values slightly (live-dashboard feel) until reset.
+pub fn simulate_live_tick(fl: Fleet) -> Fleet {
+    let f = fl.clone()
+    for i in 0..f.servers.len() {
+        if f.servers[i].status == "offline" { continue }
+        let srv = f.servers[i].clone()
+        let cpu1 = nudge_pct(srv.cpu, "${srv.id}-cpu-${srv.cpu}-${srv.cpu_history.len()}", 5u64, 99u64)
+        let ram1 = nudge_pct(srv.ram, "${srv.id}-ram-${srv.ram}-${srv.ram_history.len()}", 20u64, 99u64)
+        f.servers[i].cpu = cpu1
+        f.servers[i].ram = ram1
+        f.servers[i].cpu_history = append_window(srv.cpu_history, cpu1)
+        f.servers[i].ram_history = append_window(srv.ram_history, ram1)
+        f.servers[i].last_check_minutes = 1
+    }
+    record_fleet_sample(f)
+}
+
 priv fn clean_allowed_csv(csv: str, allowed: str) -> str {
     let kept: Vec<str> = []
     for tok in csv_clean(csv).split(",") {
@@ -855,6 +1087,8 @@ priv fn allow_one(v: str, allowed: str) -> str {
 /// validates sort/enum tokens so badges, chips and aria-sort never disagree with rows.
 pub fn normalize_filter_for_page(f: Filter, page: str) -> Filter {
     let out = f.clone()
+    out.dsort = ""
+    out.ddir = "asc"
     out.priority = clean_allowed_csv(out.priority, "P1,P2,P3,P4")
     if page == "servers" {
         out.status = clean_allowed_csv(out.status, "online,warning,offline")
@@ -876,19 +1110,27 @@ pub fn normalize_filter_for_page(f: Filter, page: str) -> Filter {
         out.status = clean_allowed_csv(out.status, "critical,warning,info")
         out.level = ""
         out.server = ""
-        out.sgroup = ""
-        out.tag = ""
+        out.sgroups = []
         out.kind = clean_allowed_csv(out.kind, "server-offline,service-stopped,disk-space")
         out.sort = allow_one(out.sort, "priority,severity,age,server")
     } else if page == "search" {
         out.status = ""
         out.priority = ""
         out.level = ""
-        out.sgroup = ""
+        out.sgroups = []
         out.server = ""
         out.tag = ""
         out.kind = allow_one(out.kind, "server,service,disk")
         out.sort = ""
+    } else if page == "groups" {
+        out.status = ""
+        out.priority = ""
+        out.level = ""
+        out.kind = ""
+        out.sgroups = []
+        out.server = ""
+        out.tag = ""
+        out.sort = allow_one(out.sort, "issues,name,cpu,alerts")
     }
     if out.sort.len() == 0 { out.dir = "asc" }
     out
@@ -896,7 +1138,7 @@ pub fn normalize_filter_for_page(f: Filter, page: str) -> Filter {
 
 /// Serializes active filters into query pairs, skipping keys in `omit` (comma-separated).
 /// Used to build pagination/sort/chip links and hidden form inputs consistently.
-pub fn filter_pairs(f: Filter, omit: str) -> Vec<(str, str)> {
+pub fn filter_pairs(f: Filter, omit: str = "") -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     let fields: Vec<(str, str)> = [
         ("q", f.q.clone()),
@@ -904,7 +1146,6 @@ pub fn filter_pairs(f: Filter, omit: str) -> Vec<(str, str)> {
         ("priority", csv_clean(f.priority)),
         ("level", csv_clean(f.level)),
         ("kind", csv_clean(f.kind)),
-        ("sgroup", csv_clean(f.sgroup)),
         ("server", csv_clean(f.server)),
         ("tag", f.tag.clone()),
         ("group", f.group.clone()),
@@ -921,6 +1162,21 @@ pub fn filter_pairs(f: Filter, omit: str) -> Vec<(str, str)> {
         if matches_multi(pair.0, omit) && omit.len() > 0 { continue }
         out.push((pair.0.clone(), pair.1.clone()))
     }
+    // Exact repeated sgroup params so group names with commas or named "all" round-trip losslessly.
+    if !(matches_multi("sgroup", omit) && omit.len() > 0) {
+        for gt in f.sgroups {
+            out.push(("sgroup", gt.clone()))
+        }
+    }
+    if f.page > 1 && !(matches_multi("page", omit) && omit.len() > 0) {
+        out.push(("page", "${f.page}"))
+    }
+    if f.dsort.len() > 0 && !(matches_multi("dsort", omit) && omit.len() > 0) {
+        out.push(("dsort", f.dsort.clone()))
+        if f.ddir == "desc" && !(matches_multi("ddir", omit) && omit.len() > 0) {
+            out.push(("ddir", "desc"))
+        }
+    }
     out
 }
 
@@ -930,7 +1186,7 @@ pub fn has_active_filters(f: Filter) -> bool {
         || csv_clean(f.priority).len() > 0
         || csv_clean(f.level).len() > 0
         || csv_clean(f.kind).len() > 0
-        || csv_clean(f.sgroup).len() > 0
+        || f.sgroups.len() > 0
         || csv_clean(f.server).len() > 0
         || f.tag.trim().len() > 0
 }
@@ -951,7 +1207,7 @@ pub fn search_fleet(fl: Fleet, query: str) -> Vec<SearchItem> {
             priority: server.priority.clone(),
         })
     }
-    let svc_rows = filter_services(fl, q, "", "", "", "", "priority", "asc")
+    let svc_rows = filter_services(fl, q, "", "", "", [], "priority", "asc")
     let svc_n: u64 = 0
     for service in svc_rows {
         if svc_n >= 40 { break }
@@ -965,7 +1221,7 @@ pub fn search_fleet(fl: Fleet, query: str) -> Vec<SearchItem> {
             priority: service.priority.clone(),
         })
     }
-    let dsk_rows = filter_disks(fl, q, "", "", "", "", "priority", "asc")
+    let dsk_rows = filter_disks(fl, q, "", "", "", [], "priority", "asc")
     let dsk_n: u64 = 0
     for disk in dsk_rows {
         if dsk_n >= 40 { break }
@@ -985,7 +1241,7 @@ pub fn search_fleet(fl: Fleet, query: str) -> Vec<SearchItem> {
 
 /// True (servers, services, disks) match totals before preview caps.
 pub fn search_counts(fl: Fleet, query: str) -> (u64, u64, u64) {
-    (filter_servers(fl, query, "", "").len(), filter_services(fl, query, "", "", "", "", "priority", "asc").len(), filter_disks(fl, query, "", "", "", "").len())
+    (filter_servers(fl, query, "", "").len(), filter_services(fl, query, "", "", "", [], "priority", "asc").len(), filter_disks(fl, query, "", "", "", []).len())
 }
 
 @derive(std.Json)

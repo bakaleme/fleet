@@ -6,30 +6,29 @@
 /// Every response carries strict security headers.
 namespace fleet.web
 
-pub const ROUTE_ROOT: u32 = 0
-pub const ROUTE_OVERVIEW: u32 = 1
-pub const ROUTE_SERVERS: u32 = 2
-pub const ROUTE_SERVER_DETAIL: u32 = 3
-pub const ROUTE_SERVICES: u32 = 4
-pub const ROUTE_DISKS: u32 = 5
-pub const ROUTE_ALERTS: u32 = 6
-pub const ROUTE_SEARCH: u32 = 7
-pub const ROUTE_PRI_SET: u32 = 8
-pub const ROUTE_TAG_ADD: u32 = 9
-pub const ROUTE_TAG_REMOVE: u32 = 10
-pub const ROUTE_RESET: u32 = 11
-pub const ROUTE_API_SUMMARY: u32 = 12
-pub const ROUTE_CSS: u32 = 13
-pub const ROUTE_FAVICON: u32 = 14
-pub const ROUTE_FONT: u32 = 15
-pub const ROUTE_API_SEARCH: u32 = 16
-pub const ROUTE_THEME_CSS: u32 = 17
-pub const ROUTE_GROUPS: u32 = 18
-pub const ROUTE_MAIN_TAG_SET: u32 = 19
-pub const ROUTE_DESIGN: u32 = 20
-pub const ROUTE_ICON_SVG: u32 = 23
-pub const ROUTE_PROTO_ISSUES: u32 = 24
-pub const ROUTE_PROTO_CSS: u32 = 25
+const ROUTE_ROOT: u32 = 0
+const ROUTE_OVERVIEW: u32 = 1
+const ROUTE_SERVERS: u32 = 2
+const ROUTE_SERVER_DETAIL: u32 = 3
+const ROUTE_SERVICES: u32 = 4
+const ROUTE_DISKS: u32 = 5
+const ROUTE_ALERTS: u32 = 6
+const ROUTE_SEARCH: u32 = 7
+const ROUTE_PRI_SET: u32 = 8
+const ROUTE_TAG_ADD: u32 = 9
+const ROUTE_TAG_REMOVE: u32 = 10
+const ROUTE_RESET: u32 = 11
+const ROUTE_SIMULATE: u32 = 24
+const ROUTE_API_SUMMARY: u32 = 12
+const ROUTE_CSS: u32 = 13
+const ROUTE_FAVICON: u32 = 14
+const ROUTE_FONT: u32 = 15
+const ROUTE_API_SEARCH: u32 = 16
+const ROUTE_THEME_CSS: u32 = 17
+const ROUTE_GROUPS: u32 = 18
+const ROUTE_MAIN_TAG_SET: u32 = 19
+const ROUTE_DESIGN: u32 = 20
+const ROUTE_ICON_SVG: u32 = 23
 
 fn redirect_to(location: str) -> http.Response {
     http.Response.status(303).with_header("Location", location)
@@ -92,11 +91,7 @@ fn read_static_file(rel: str, content_type: str, cache: bool) -> http.Response n
     r.with_header("Cache-Control", "no-cache")
 }
 
-fn not_found_html(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: fleet.domain.Filter, custom: bool) -> http.SafeHtml {
-    fleet.ui.not_found_page(fl, alerts, f, custom)
-}
-
-fn html_ok(move page: http.SafeHtml) -> http.Response {
+fn html_ok(move page: html.Html) -> http.Response {
     http.Response.html(200, move page)
 }
 
@@ -111,7 +106,7 @@ fn with_security(move res: http.Response, is_static: bool) -> http.Response {
     res
 }
 
-layer FleetApp: http.App needs { fleet.store.FleetStore, std.sys.Fs, std.sys.Env } {
+layer FleetApp: http.App needs { fleet.store.FleetStore, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", ROUTE_ROOT)?
         b.add(.Get, "/overview", ROUTE_OVERVIEW)?
@@ -128,13 +123,12 @@ layer FleetApp: http.App needs { fleet.store.FleetStore, std.sys.Fs, std.sys.Env
         b.add(.Post, "/tags/remove", ROUTE_TAG_REMOVE)?
         b.add(.Post, "/main-tag/set", ROUTE_MAIN_TAG_SET)?
         b.add(.Post, "/reset", ROUTE_RESET)?
+        b.add(.Post, "/simulate", ROUTE_SIMULATE)?
         b.add(.Get, "/api/summary", ROUTE_API_SUMMARY)?
         b.add(.Get, "/api/search", ROUTE_API_SEARCH)?
         b.add(.Get, "/static/styles.css", ROUTE_CSS)?
         b.add(.Get, "/static/favicon.svg", ROUTE_FAVICON)?
         b.add(.Get, "/static/icons/{name}", ROUTE_ICON_SVG)?
-        b.add(.Get, "/prototypes/group-health", ROUTE_PROTO_ISSUES)?
-        b.add(.Get, "/static/proto-picker.css", ROUTE_PROTO_CSS)?
         b.add(.Get, "/static/fonts/{name}", ROUTE_FONT)?
         b.add(.Get, "/static/themes/{name}", ROUTE_THEME_CSS)?
     }
@@ -146,18 +140,12 @@ layer FleetApp: http.App needs { fleet.store.FleetStore, std.sys.Fs, std.sys.Env
                 let q0 = std.text.from_utf8_lossy(req.query())
                 let f0 = fleet.ui.parse_filter(q0)
                 let a0 = fleet.domain.build_alerts(snap)
-                return with_security(http.Response.html(404, not_found_html(snap, a0, f0, false)), false)
+                return with_security(http.Response.html(404, fleet.ui.not_found_page(snap, a0, f0, false)), false)
             }
             return with_security(answer, false)
         }
 
         let route = req.route_id
-        if route == ROUTE_PROTO_CSS {
-            if (std.sys.Env.var("FLEET_DEV_DATA_SWITCH") ?? "") != "1" {
-                return with_security(http.Response.status(404), false)
-            }
-            return with_security(read_static_file("proto-picker.css", "text/css; charset=utf-8", false), true)
-        }
         if route == ROUTE_CSS {
             return with_security(read_static_file("styles.css", "text/css; charset=utf-8", false), true)
         }
@@ -191,7 +179,7 @@ layer FleetApp: http.App needs { fleet.store.FleetStore, std.sys.Fs, std.sys.Env
         let custom = fleet.store.FleetStore.is_custom()
         let query = std.text.from_utf8_lossy(req.query())
         let f = fleet.ui.parse_filter(query)
-        let fpage = if route == ROUTE_SERVERS { "servers" } else if route == ROUTE_SERVICES { "services" } else if route == ROUTE_DISKS { "disks" } else if route == ROUTE_ALERTS { "alerts" } else if route == ROUTE_SEARCH { "search" } else { "" }
+        let fpage = if route == ROUTE_SERVERS { "servers" } else if route == ROUTE_SERVICES { "services" } else if route == ROUTE_DISKS { "disks" } else if route == ROUTE_ALERTS { "alerts" } else if route == ROUTE_SEARCH { "search" } else if route == ROUTE_GROUPS { "groups" } else { "" }
         if fpage.len() > 0 { f = fleet.domain.normalize_filter_for_page(f, fpage) }
         // Dev-only break-ui fixture switch. Off unless FLEET_DEV_DATA_SWITCH=1 is set in env.
         if (std.sys.Env.var("FLEET_DEV_DATA_SWITCH") ?? "") == "1" {
@@ -200,17 +188,10 @@ layer FleetApp: http.App needs { fleet.store.FleetStore, std.sys.Fs, std.sys.Env
                 fl = fleet.domain.dev_fleet(f.data_mode)
                 custom = false
             }
+        } else {
+            f.data_mode = ""
         }
         let alerts = fleet.domain.build_alerts(fl)
-
-        if route == ROUTE_PROTO_ISSUES {
-            if (std.sys.Env.var("FLEET_DEV_DATA_SWITCH") ?? "") != "1" {
-                return with_security(http.Response.status(404), false)
-            }
-            let v_raw = form_field(http.Form.parse(query), "v")
-            let v_num = std.num.parse_u64(v_raw) ?? 1u64
-            return with_security(http.Response.html(200, fleet.ui.prototype_gh_page(fl, alerts, f, v_num)), false)
-        }
 
         if route == ROUTE_API_SUMMARY {
             return with_security(http.Response.json(200, fleet.domain.compute_stats(fl, alerts)), false)
@@ -276,8 +257,26 @@ layer FleetApp: http.App needs { fleet.store.FleetStore, std.sys.Fs, std.sys.Env
             return with_security(redirect_with(target, "reset"), false)
         }
 
+        if route == ROUTE_SIMULATE {
+            let pairs = http.Form.parse(std.text.from_utf8_lossy(req.body_bytes()))
+            let target = fleet.domain.safe_return(form_field(pairs, "return"), "/overview")
+            if (std.sys.Env.var("FLEET_DEV_DATA_SWITCH") ?? "") != "1" {
+                return with_security(redirect_with(target, "not_found"), false)
+            }
+            fleet.store.FleetStore.simulate_tick()
+            return with_security(redirect_with(target, "simulated"), false)
+        }
+
         if route == ROUTE_ROOT || route == ROUTE_OVERVIEW {
-            return with_security(html_ok(fleet.ui.overview_page(fl, alerts, f, custom)), false)
+            let reps: Vec<fleet.domain.IssueRepeatRow> = if f.data_mode.len() == 0 {
+                let ns = std.time.wall_ns()
+                let now_min: u64 = if ns > 0 { (ns / 60000000000).to_u64() } else { 0u64 }
+                fleet.store.FleetStore.record_issue_observation(now_min)
+                fleet.store.FleetStore.repeat_issue_servers(now_min, 2u64)
+            } else {
+                fleet.domain.top_repeat_from_alerts(alerts, 2u64)
+            }
+            return with_security(html_ok(fleet.ui.overview_page(fl, alerts, f, custom, reps)), false)
         }
         if route == ROUTE_DESIGN {
             return with_security(html_ok(fleet.ui.design_system_page(fl, alerts, f, custom)), false)
@@ -308,28 +307,39 @@ layer FleetApp: http.App needs { fleet.store.FleetStore, std.sys.Fs, std.sys.Env
         if route == ROUTE_SEARCH {
             return with_security(html_ok(fleet.ui.search_page(fl, alerts, f, custom)), false)
         }
-        with_security(http.Response.html(404, move not_found_html(fl, alerts, f, custom)), false)
+        with_security(http.Response.html(404, fleet.ui.not_found_page(fl, alerts, f, custom)), false)
     }
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, fleet.store.FleetStore.InMemory, FleetApp } {
-        let raw_port = std.sys.Env.var("PORT") ?? "8080"
-        let parsed = std.num.parse_u64(raw_port) ?? 8080u64
-        let port: u16 = if parsed == 0 || parsed > 65535 { 8080 } else { parsed.to_u16() }
-        try {
-            std.sys.Stdio.eprintln("Fleet listening on http://127.0.0.1:${port}")
-            http.serve(port)?
-            0u8
-        } catch {
-            std.sys.IoError { .. } => {
-                std.sys.Stdio.eprintln("Fleet failed to bind port ${port} (set PORT to choose another port)")
-                1u8
+    provide { std.sys.Host } {
+        let db_path = std.sys.Env.var("FLEET_DB_PATH") ?? "data/fleet.db"
+        let code = try {
+            provide { fleet.store.FleetStore.Sqlite(move db_path), FleetApp } {
+                let raw_port = std.sys.Env.var("PORT") ?? "8080"
+                let parsed = std.num.parse_u64(raw_port) ?? 8080u64
+                let port: u16 = if parsed == 0 || parsed > 65535 { 8080 } else { parsed.to_u16() }
+                try {
+                    std.sys.Stdio.eprintln("Fleet listening on http://127.0.0.1:${port}")
+                    http.serve(port)?
+                    0u8
+                } catch {
+                    std.sys.IoError { .. } => {
+                        std.sys.Stdio.eprintln("Fleet failed to bind port ${port} (set PORT to choose another port)")
+                        1u8
+                    }
+                    err => {
+                        std.sys.Stdio.eprintln("Fleet server error: ${std.text.show(err)}")
+                        1u8
+                    }
+                }
             }
-            err => {
-                std.sys.Stdio.eprintln("Fleet server error: ${std.text.show(err)}")
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("Fleet SQLite open failed: ${std.text.show(e)}")
                 1u8
             }
         }
+        code
     }
 }

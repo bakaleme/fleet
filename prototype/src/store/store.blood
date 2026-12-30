@@ -1,11 +1,13 @@
-/// Mutable fleet state behind a typed Blood service.
+/// Mutable fleet state behind a typed Blood service, with two interchangeable layers.
 ///
-/// The domain model (`fleet.domain`) is pure. `FleetStore` wraps a `StoreState`
-/// in a `std.sync.Shared<Mutex<...>>` and exposes just the mutations the UI needs.
-/// Mutations are idempotent: re-setting an identical priority or removing an
-/// absent tag never flips `custom` or claims a change.
+/// `InMemory` keeps `StoreState` in `std.sync.Shared<Mutex<...>>` for tests and static Pages export.
+/// `Sqlite` (first-party `bsqlite` battery) persists `StoreState` and rolling 7-day issue episode
+/// states into a local SQLite database so priority/tag edits survive restarts and repeat-issue
+/// rankings track real observed episodes (deduped across refreshes, reset after 7 idle days).
+/// Never touches `policy/*.toml` or contacts Nagios.
 namespace fleet.store
 
+@derive(std.Json)
 pub struct StoreState {
     pub fl: fleet.domain.Fleet
     pub custom: bool
@@ -19,7 +21,110 @@ service FleetStore {
     fn set_main_tag(server_id: str, raw_tag: str) -> str
     fn remove_tag(server_id: str, tag: str) -> bool
     fn reset() -> ()
+    fn simulate_tick() -> ()
+    fn record_issue_observation(now_min: u64) -> ()
+    fn repeat_issue_servers(now_min: u64, limit: u64) -> Vec<fleet.domain.IssueRepeatRow>
 }
+
+// ---------- Pure state transitions shared by both layers ----------
+
+priv fn st_set_priority(mut st: StoreState, kind: str, id: str, priority: str, server_id: str) -> bool {
+    if !fleet.domain.valid_priority(priority) { return false }
+    let found = false
+    let changed = false
+    if kind == "servers" {
+        for i in 0..st.fl.servers.len() {
+            if !found && st.fl.servers[i].id == id {
+                found = true
+                if st.fl.servers[i].priority != priority {
+                    st.fl.servers[i].priority = priority.clone()
+                    changed = true
+                }
+            }
+        }
+    } else if kind == "services" {
+        for i in 0..st.fl.services.len() {
+            if !found && st.fl.services[i].id == id && server_id.len() > 0 && st.fl.services[i].server_id == server_id {
+                found = true
+                if st.fl.services[i].priority != priority {
+                    st.fl.services[i].priority = priority.clone()
+                    changed = true
+                }
+            }
+        }
+    } else if kind == "disks" {
+        for i in 0..st.fl.disks.len() {
+            if !found && st.fl.disks[i].id == id && server_id.len() > 0 && st.fl.disks[i].server_id == server_id {
+                found = true
+                if st.fl.disks[i].priority != priority {
+                    st.fl.disks[i].priority = priority.clone()
+                    changed = true
+                }
+            }
+        }
+    }
+    if changed {
+        st.custom = true
+        st.fl = fleet.domain.record_fleet_sample(st.fl)
+    }
+    found
+}
+
+priv fn st_add_tag(mut st: StoreState, server_id: str, raw_tag: str) -> str {
+    for i in 0..st.fl.servers.len() {
+        if st.fl.servers[i].id == server_id {
+            let outcome = fleet.domain.add_tag_to_list(st.fl.servers, st.fl.servers[i].tags, raw_tag)
+            if outcome.code == "tag_added" {
+                st.fl.servers[i].tags = outcome.tags
+                st.custom = true
+                st.fl = fleet.domain.record_fleet_sample(st.fl)
+            }
+            return outcome.code
+        }
+    }
+    "not_found"
+}
+
+priv fn st_set_main_tag(mut st: StoreState, server_id: str, raw_tag: str) -> str {
+    for i in 0..st.fl.servers.len() {
+        if st.fl.servers[i].id == server_id {
+            let outcome = fleet.domain.set_main_tag_outcome(st.fl.servers, st.fl.servers[i].tags, raw_tag)
+            let code = outcome.code.clone()
+            if code == "main_set" || code == "main_added" {
+                st.fl.servers[i].tags = outcome.tags
+                st.custom = true
+                st.fl = fleet.domain.record_fleet_sample(st.fl)
+            }
+            return code
+        }
+    }
+    "not_found"
+}
+
+priv fn st_remove_tag(mut st: StoreState, server_id: str, raw_tag: str) -> bool {
+    for i in 0..st.fl.servers.len() {
+        if st.fl.servers[i].id == server_id {
+            if !fleet.domain.has_tag(st.fl.servers[i].tags, raw_tag) { return false }
+            st.fl.servers[i].tags = fleet.domain.remove_tag_from_list(st.fl.servers[i].tags, raw_tag)
+            st.custom = true
+            st.fl = fleet.domain.record_fleet_sample(st.fl)
+            return true
+        }
+    }
+    false
+}
+
+priv fn st_reset(mut st: StoreState) -> () {
+    st.fl = fleet.domain.sample_fleet()
+    st.custom = false
+    ()
+}
+
+priv fn st_repeat_from_memory(st: StoreState, limit: u64) -> Vec<fleet.domain.IssueRepeatRow> {
+    fleet.domain.top_repeat_from_alerts(fleet.domain.build_alerts(st.fl), limit)
+}
+
+// ---------- InMemory layer (unit/integration tests and static Pages export) ----------
 
 layer FleetStore.InMemory: FleetStore {
     let state: std.sync.Shared<Mutex<StoreState>> =
@@ -37,104 +142,262 @@ layer FleetStore.InMemory: FleetStore {
     }
 
     fn set_priority(kind: str, id: str, priority: str, server_id: str) -> bool {
-        if !fleet.domain.valid_priority(priority) { return false }
+        std.sync.Shared.with_mutex(state, { mut st => st_set_priority(mut st, kind, id, priority, server_id) })
+    }
+
+    fn add_tag(server_id: str, raw_tag: str) -> str {
+        std.sync.Shared.with_mutex(state, { mut st => st_add_tag(mut st, server_id, raw_tag) })
+    }
+
+    fn set_main_tag(server_id: str, raw_tag: str) -> str {
+        std.sync.Shared.with_mutex(state, { mut st => st_set_main_tag(mut st, server_id, raw_tag) })
+    }
+
+    fn remove_tag(server_id: str, raw_tag: str) -> bool {
+        std.sync.Shared.with_mutex(state, { mut st => st_remove_tag(mut st, server_id, raw_tag) })
+    }
+
+    fn reset() -> () {
+        std.sync.Shared.with_mutex(state, { mut st => st_reset(mut st) })
+    }
+
+    fn simulate_tick() -> () {
         std.sync.Shared.with_mutex(state, { mut st =>
-            let found = false
-            let changed = false
-            if kind == "servers" {
-                for i in 0..st.fl.servers.len() {
-                    if !found && st.fl.servers[i].id == id {
-                        found = true
-                        if st.fl.servers[i].priority != priority {
-                            st.fl.servers[i].priority = priority.clone()
-                            changed = true
-                        }
-                    }
-                }
-            } else if kind == "services" {
-                for i in 0..st.fl.services.len() {
-                    if !found && st.fl.services[i].id == id && (server_id.len() == 0 || st.fl.services[i].server_id == server_id) {
-                        found = true
-                        if st.fl.services[i].priority != priority {
-                            st.fl.services[i].priority = priority.clone()
-                            changed = true
-                        }
-                    }
-                }
-            } else if kind == "disks" {
-                for i in 0..st.fl.disks.len() {
-                    if !found && st.fl.disks[i].id == id && (server_id.len() == 0 || st.fl.disks[i].server_id == server_id) {
-                        found = true
-                        if st.fl.disks[i].priority != priority {
-                            st.fl.disks[i].priority = priority.clone()
-                            changed = true
-                        }
-                    }
-                }
+            st.fl = fleet.domain.simulate_live_tick(st.fl)
+            st.custom = true
+        })
+    }
+
+    fn record_issue_observation(_now_min: u64) -> () {
+        ()
+    }
+
+    fn repeat_issue_servers(_now_min: u64, limit: u64) -> Vec<fleet.domain.IssueRepeatRow> {
+        std.sync.Shared.with_mutex(state, { st => st_repeat_from_memory(st, limit) })
+    }
+}
+
+// ---------- Sqlite layer (bsqlite battery, persistent server state) ----------
+
+struct SqlBox {
+    db: bsqlite.Database
+    st: StoreState
+}
+
+priv fn sample_store_state() -> StoreState {
+    StoreState { fl: fleet.domain.sample_fleet(), custom: false }
+}
+
+priv fn close_sql_box(move s: std.sync.Shared<Mutex<SqlBox>>) -> () needs { std.sys.Fs } {
+    std.sync.Shared.release_mutex_with(move s, { move b =>
+        bsqlite.Database.close(move b.db)
+    })
+}
+
+priv fn cell_u64(cell: Option<view bsqlite.OwnedVal>) -> u64 {
+    match cell {
+        .Some(v) => {
+            let x = v.as_i64() ?? 0
+            if x > 0 { x.to_u64() } else { 0u64 }
+        }
+        .None => 0u64,
+    }
+}
+
+priv fn cell_str(cell: Option<view bsqlite.OwnedVal>) -> str {
+    match cell {
+        .Some(v) => v.as_str() ?? "",
+        .None => "",
+    }
+}
+
+priv fn bind_u(n: u64) -> bsqlite.OwnedVal {
+    bsqlite.OwnedVal.Int(n.to_i64())
+}
+
+priv fn log_sql_err(where_s: str, e: bsqlite.Error) -> () needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Fleet SQLite ${where_s} error: ${bsqlite.error_text(e)}")
+}
+
+priv fn open_sql_box(path: str) -> std.sync.Shared<Mutex<SqlBox>> needs { std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    errdefer bsqlite.Database.close(move db)
+    db.exec("CREATE TABLE IF NOT EXISTS kv_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)")?
+    db.exec("CREATE TABLE IF NOT EXISTS issue_open (alert_id TEXT PRIMARY KEY, server_id TEXT NOT NULL, last_seen_min INTEGER NOT NULL)")?
+    db.exec("CREATE TABLE IF NOT EXISTS issue_events (id INTEGER PRIMARY KEY, server_id TEXT NOT NULL, server_name TEXT NOT NULL, alert_id TEXT NOT NULL, kind TEXT NOT NULL, event_min INTEGER NOT NULL)")?
+
+    let init_st = sample_store_state()
+    let rs = db.query("SELECT v FROM kv_state WHERE k = 'fleet'")?
+    if rs.len() > 0 {
+        let raw = cell_str(rs.cell(0u64, 0u64))
+        let decoded = try {
+            std.json.decode<StoreState>(raw)?
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("Fleet SQLite stored state decode failed; starting from Sample: ${std.text.show(e)}")
+                sample_store_state()
             }
-            if changed {
-                st.custom = true
-                st.fl = fleet.domain.record_fleet_sample(st.fl)
-            }
+        }
+        init_st = decoded
+    }
+    std.sync.Shared.new_mutex<SqlBox>(SqlBox { db: db, st: init_st })
+}
+
+priv fn persist_state(mut db: bsqlite.Database, st: StoreState) -> () needs { std.sys.Fs, std.sys.Stdio } {
+    let j = std.json.encode(st.clone())
+    let ps: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.text("fleet"), bsqlite.OwnedVal.text(j)]
+    let r = try {
+        db.exec_params("INSERT INTO kv_state(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", ps.view_of())?
+        ()
+    } catch {
+        e => log_sql_err("persist state", e)
+    }
+    r
+}
+
+/// Records currently open alerts as issue episodes:
+/// - an alert_id already continuously open since the previous observation is not counted again;
+/// - a newly observed alert_id inserts one episode event at `now_min` (with its real kind/server);
+/// - alerts no longer open leave `issue_open`, so a later recurrence counts as a fresh episode;
+/// - episode events older than 7 days (ISSUE_WINDOW_MIN) are pruned, resetting week-idle servers.
+priv fn record_obs_sql(mut db: bsqlite.Database, alerts: Vec<fleet.domain.Alert>, now_min: u64) -> () needs { std.sys.Fs } fails { bsqlite.Error } {
+    let prev_rs = db.query("SELECT alert_id FROM issue_open")?
+    let prev_ids: Vec<str> = []
+    for i in 0..prev_rs.len() {
+        prev_ids.push(cell_str(prev_rs.cell(i, 0u64)))
+    }
+    db.exec("DELETE FROM issue_open")?
+
+    let cutoff: u64 = if now_min > fleet.domain.ISSUE_WINDOW_MIN { now_min - fleet.domain.ISSUE_WINDOW_MIN } else { 0u64 }
+    let pc: Vec<bsqlite.OwnedVal> = [bind_u(cutoff)]
+    db.exec_params("DELETE FROM issue_events WHERE event_min < ?", pc.view_of())?
+
+    for a in alerts {
+        if !prev_ids.contains(a.id) {
+            let pe: Vec<bsqlite.OwnedVal> = [
+                bsqlite.OwnedVal.text(a.server_id),
+                bsqlite.OwnedVal.text(a.server_name),
+                bsqlite.OwnedVal.text(a.id),
+                bsqlite.OwnedVal.text(a.kind),
+                bind_u(now_min),
+            ]
+            db.exec_params("INSERT INTO issue_events(server_id, server_name, alert_id, kind, event_min) VALUES(?, ?, ?, ?, ?)", pe.view_of())?
+        }
+        let po: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.text(a.id), bsqlite.OwnedVal.text(a.server_id), bind_u(now_min)]
+        db.exec_params("INSERT INTO issue_open(alert_id, server_id, last_seen_min) VALUES(?, ?, ?)", po.view_of())?
+    }
+    ()
+}
+
+priv fn query_repeat_sql(mut db: bsqlite.Database, now_min: u64, limit: u64) -> Vec<fleet.domain.IssueRepeatRow> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let cutoff: u64 = if now_min > fleet.domain.ISSUE_WINDOW_MIN { now_min - fleet.domain.ISSUE_WINDOW_MIN } else { 0u64 }
+    let q: Vec<bsqlite.OwnedVal> = [bind_u(cutoff), bind_u(limit)]
+    let rs = db.query_params(
+        "SELECT server_id, MAX(server_name) AS sname, COUNT(*) AS n, SUM(CASE WHEN kind = 'service-stopped' THEN 1 ELSE 0 END) AS svc_n, SUM(CASE WHEN kind = 'disk-space' THEN 1 ELSE 0 END) AS disk_n, MAX(CASE WHEN kind = 'server-offline' THEN 1 ELSE 0 END) AS off_n, MAX(event_min) AS last_ev FROM issue_events WHERE event_min >= ? GROUP BY server_id ORDER BY n DESC, off_n DESC, last_ev DESC, server_id ASC LIMIT ?",
+        q.view_of()
+    )?
+    let out: Vec<fleet.domain.IssueRepeatRow> = []
+    for i in 0..rs.len() {
+        let cnt = cell_u64(rs.cell(i, 2u64))
+        if cnt == 0 { continue }
+        let last_ev = cell_u64(rs.cell(i, 6u64))
+        let age_min: u64 = if now_min > last_ev { now_min - last_ev } else { 0u64 }
+        out.push(fleet.domain.IssueRepeatRow {
+            server_id: cell_str(rs.cell(i, 0u64)),
+            server_name: cell_str(rs.cell(i, 1u64)),
+            count: cnt,
+            age_min: age_min,
+            svc_n: cell_u64(rs.cell(i, 3u64)),
+            disk_n: cell_u64(rs.cell(i, 4u64)),
+            offline: cell_u64(rs.cell(i, 5u64)) > 0,
+        })
+    }
+    out
+}
+
+layer FleetStore.Sqlite(move path: str): FleetStore needs { std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+    let state: std.sync.Shared<Mutex<SqlBox>> = open_sql_box(path)?
+    defer close_sql_box(move state)
+
+    fn snapshot() -> fleet.domain.Fleet {
+        std.sync.Shared.with_mutex(state, { bx => bx.st.fl.clone() })
+    }
+
+    fn is_custom() -> bool {
+        std.sync.Shared.with_mutex(state, { bx => bx.st.custom })
+    }
+
+    fn set_priority(kind: str, id: str, priority: str, server_id: str) -> bool {
+        std.sync.Shared.with_mutex(state, { mut bx =>
+            let found = st_set_priority(mut bx.st, kind, id, priority, server_id)
+            if found { persist_state(mut bx.db, bx.st) }
             found
         })
     }
 
     fn add_tag(server_id: str, raw_tag: str) -> str {
-        std.sync.Shared.with_mutex(state, { mut st =>
-            for i in 0..st.fl.servers.len() {
-                if st.fl.servers[i].id == server_id {
-                    let outcome = fleet.domain.add_tag_to_list(st.fl.servers, st.fl.servers[i].tags, raw_tag)
-                    if outcome.code == "tag_added" {
-                        st.fl.servers[i].tags = outcome.tags
-                        st.custom = true
-                        st.fl = fleet.domain.record_fleet_sample(st.fl)
-                    }
-                    return outcome.code
-                }
-            }
-            "not_found"
+        std.sync.Shared.with_mutex(state, { mut bx =>
+            let code = st_add_tag(mut bx.st, server_id, raw_tag)
+            if code == "tag_added" { persist_state(mut bx.db, bx.st) }
+            code
         })
     }
 
     fn set_main_tag(server_id: str, raw_tag: str) -> str {
-        std.sync.Shared.with_mutex(state, { mut st =>
-            for i in 0..st.fl.servers.len() {
-                if st.fl.servers[i].id == server_id {
-                    let outcome = fleet.domain.set_main_tag_outcome(st.fl.servers, st.fl.servers[i].tags, raw_tag)
-                    let code = outcome.code.clone()
-                    if code == "main_set" || code == "main_added" {
-                        st.fl.servers[i].tags = outcome.tags
-                        st.custom = true
-                        st.fl = fleet.domain.record_fleet_sample(st.fl)
-                    }
-                    return code
-                }
-            }
-            "not_found"
+        std.sync.Shared.with_mutex(state, { mut bx =>
+            let code = st_set_main_tag(mut bx.st, server_id, raw_tag)
+            if code == "main_set" || code == "main_added" { persist_state(mut bx.db, bx.st) }
+            code
         })
     }
 
     fn remove_tag(server_id: str, raw_tag: str) -> bool {
-        std.sync.Shared.with_mutex(state, { mut st =>
-            for i in 0..st.fl.servers.len() {
-                if st.fl.servers[i].id == server_id {
-                    if !fleet.domain.has_tag(st.fl.servers[i].tags, raw_tag) { return false }
-                    st.fl.servers[i].tags = fleet.domain.remove_tag_from_list(st.fl.servers[i].tags, raw_tag)
-                    st.custom = true
-                    st.fl = fleet.domain.record_fleet_sample(st.fl)
-                    return true
-                }
-            }
-            false
+        std.sync.Shared.with_mutex(state, { mut bx =>
+            let ok = st_remove_tag(mut bx.st, server_id, raw_tag)
+            if ok { persist_state(mut bx.db, bx.st) }
+            ok
         })
     }
 
     fn reset() -> () {
-        std.sync.Shared.with_mutex(state, { mut st =>
-            st.fl = fleet.domain.sample_fleet()
-            st.custom = false
-            ()
+        std.sync.Shared.with_mutex(state, { mut bx =>
+            st_reset(mut bx.st)
+            persist_state(mut bx.db, bx.st)
+        })
+    }
+
+    fn simulate_tick() -> () {
+        std.sync.Shared.with_mutex(state, { mut bx =>
+            bx.st.fl = fleet.domain.simulate_live_tick(bx.st.fl)
+            bx.st.custom = true
+            persist_state(mut bx.db, bx.st)
+        })
+    }
+
+    fn record_issue_observation(now_min: u64) -> () {
+        std.sync.Shared.with_mutex(state, { mut bx =>
+            let al = fleet.domain.build_alerts(bx.st.fl)
+            let r = try {
+                record_obs_sql(mut bx.db, al, now_min)?
+                ()
+            } catch {
+                e => log_sql_err("record issue observation", e)
+            }
+            r
+        })
+    }
+
+    fn repeat_issue_servers(now_min: u64, limit: u64) -> Vec<fleet.domain.IssueRepeatRow> {
+        std.sync.Shared.with_mutex(state, { mut bx =>
+            let r = try {
+                query_repeat_sql(mut bx.db, now_min, limit)?
+            } catch {
+                e => {
+                    log_sql_err("query repeat issues", e)
+                    st_repeat_from_memory(bx.st, limit)
+                }
+            }
+            r
         })
     }
 }

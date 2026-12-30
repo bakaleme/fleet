@@ -3,7 +3,7 @@
 Read-only Windows server operations dashboard for selected **Nagios Core 4.4.6** servers — offline servers, P1 priorities, failing services and low disks at a glance, with zero browser scripts.
 
 - **Live static site (GitHub Pages):** <https://bakaleme.github.io/fleet/> (served from the `gh-pages` branch root; sample data only).
-- **Full live app:** run locally from [prototype/](prototype/) — server-rendered pages, in-memory sample fleet, external themes and JSON APIs. It never contacts Nagios or edits `policy/`.
+- **Full live app:** run locally from [prototype/](prototype/) — server-rendered pages, local sample-data store (`prototype/data/fleet.db`, gitignored), external themes and JSON APIs. It never contacts Nagios or edits `policy/`.
 
 ## Run locally
 

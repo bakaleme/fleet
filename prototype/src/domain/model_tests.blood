@@ -268,8 +268,8 @@ test "multi-select filters and dropdown select facets" {
     let fl = sample_fleet()
     assert filter_servers(fl, "", "online,warning", "").len() == 8
     assert filter_servers(fl, "", "", "P1,P2").len() == 8
-    assert filter_servers(fl, "", "online", "P1", "Data").len() == 0
-    assert filter_servers(fl, "", "all", "all", "Data", "name", "asc", "Core").len() >= 0
+    assert filter_servers(fl, "", "online", "P1", ["Data"]).len() == 0
+    assert filter_servers(fl, "", "all", "all", ["Data"], "name", "asc", "Core").len() >= 0
 
     let f = Filter { server: "srv-dc01,srv-sql01" }
     let opts = service_server_select_facets(fl, f)
@@ -279,7 +279,7 @@ test "multi-select filters and dropdown select facets" {
     }
     assert checked == 2
 
-    let fg = Filter { sgroup: "Data" }
+    let fg = Filter { sgroups: ["Data"] }
     let d_opts = disk_server_select_facets(fl, fg)
     assert d_opts.len() == 1
     assert d_opts[0].label == "WIN-SQL01"
@@ -287,12 +287,12 @@ test "multi-select filters and dropdown select facets" {
 
 test "usage and priority comparators honor sort direction" {
     let fl = sample_fleet()
-    let d_desc = filter_disks(fl, "", "", "", "", "", "usage", "desc")
-    let d_asc = filter_disks(fl, "", "", "", "", "", "usage", "asc")
+    let d_desc = filter_disks(fl, "", "", "", "", [], "usage", "desc")
+    let d_asc = filter_disks(fl, "", "", "", "", [], "usage", "asc")
     assert disk_usage_pct(d_desc[0].total_gb, d_desc[0].used_gb) >= disk_usage_pct(d_desc[d_desc.len() - 1].total_gb, d_desc[d_desc.len() - 1].used_gb)
     assert disk_usage_pct(d_asc[0].total_gb, d_asc[0].used_gb) <= disk_usage_pct(d_asc[d_asc.len() - 1].total_gb, d_asc[d_asc.len() - 1].used_gb)
 
-    let p_desc = filter_servers(fl, "", "", "P1,P2,P3", "", "priority", "desc")
+    let p_desc = filter_servers(fl, "", "", "P1,P2,P3", [], "priority", "desc")
     assert p_desc[0].priority == "P3"
     assert p_desc[p_desc.len() - 1].priority == "P1"
 }
@@ -362,11 +362,13 @@ test "overview KPI breakdowns reconcile and trend deltas use count or pp units h
     // Seeded fixture history buffers end at the current snapshot stat and stay bounded
     assert fl.reach_history.len() == 12 && fl.reach_history[11] == s.servers_reachable
     assert fl.alert_history.len() == 12 && fl.alert_history[11] == s.alerts_total
-    assert fl.service_history.len() == 12 && fl.service_history[11] == s.services_running
-    assert fl.disk_low_history.len() == 12 && fl.disk_low_history[11] == s.disks_low
-    assert fl.storage_history.len() == 12 && fl.storage_history[11] == s.disks_used_pct
-    assert fl.p1_history.len() == 12 && fl.p1_history[11] == s.p1
-    for i in 0..12 {
+    let n = fl.service_history.len()
+    assert n == 12
+    assert fl.service_history[n - 1] == s.services_running
+    assert fl.disk_low_history.len() == 12 && fl.disk_low_history[n - 1] == s.disks_low
+    assert fl.storage_history.len() == 12 && fl.storage_history[n - 1] == s.disks_used_pct
+    assert fl.p1_history.len() == 12 && fl.p1_history[n - 1] == s.p1
+    for i in 0..n {
         assert fl.reach_history[i] <= s.servers_total
         assert fl.service_history[i] <= s.services_total
         assert fl.disk_low_history[i] <= s.disks_total
@@ -640,4 +642,115 @@ test "break-ui domain regressions: severity invariance, unknown disks, tags, URL
     assert ns.sort == "" && ns.dir == "asc" && ns.level == "" && ns.server == ""
     let na = normalize_filter_for_page(Filter { status: "stopped", sort: "bogus" }, "alerts")
     assert na.status == "" && na.sort == ""
+}
+
+
+test "disk usage round-half-up boundary, unknown capacity stats and share slots" {
+    assert disk_usage_pct(200, 169) == 85
+    assert disk_usage_pct(200, 168) == 84
+    assert disk_usage_pct(200, 183) == 92
+    assert disk_usage_pct(0, 0) == 0
+
+    let fl = sample_fleet()
+    let d = fl.disks[0].clone()
+    d.id = "dsk-unk-unit"
+    d.server_id = fl.servers[0].id.clone()
+    d.total_gb = 0
+    d.used_gb = 0
+    fl.disks.push(d)
+    let al = build_alerts(fl)
+    let st = compute_stats(fl, al)
+    assert st.disks_unknown == 1
+    assert st.disks_healthy + st.disks_warning + st.disks_critical + st.disks_unknown == st.disks_total
+    assert disk_level_for(fl.disks[fl.disks.len() - 1]) == "unknown"
+    for a in al {
+        if a.kind == "disk-space" { assert !a.id.contains("dsk-unk-unit") }
+    }
+
+    // R2 stackedge regression: 1 offline + 999 degraded must keep crit >= 1 and never say 0% for nonzero
+    let (c1, w1, u1, ok1) = share_slots4(1, 999, 0, 1000, 100)
+    assert c1 == 1 && w1 == 99 && u1 == 0 && ok1 == 0
+    // Empty group draws zero slots (no fake full healthy bar)
+    let (ec, ew, eu, eok) = share_slots4(0, 0, 0, 0, 100)
+    assert ec == 0 && ew == 0 && eu == 0 && eok == 0
+    // Pagination windows
+    let (p1, tp1, s1, e1) = page_window(250, 1)
+    assert p1 == 1 && tp1 == 3 && s1 == 0 && e1 == 100
+    let (p3, tp3, s3, e3) = page_window(250, 3)
+    assert p3 == 3 && tp3 == 3 && s3 == 200 && e3 == 250
+    let (pc, tpc, sc2, ec2) = page_window(250, 99)
+    assert pc == 3 && tpc == 3 && sc2 == 200 && ec2 == 250
+    let (pz, tz, sz, ez) = page_window(0, 5)
+    assert pz == 1 && tz == 1 && sz == 0 && ez == 0
+}
+
+test "dev break-ui fixtures have self-consistent histories and offline fields" {
+    for mode in ["worst", "many"] {
+        let fl = dev_fleet(mode)
+        let al = build_alerts(fl)
+        let st = compute_stats(fl, al)
+        assert fl.reach_history.len() >= 2
+        assert fl.reach_history[fl.reach_history.len() - 1] == st.servers_reachable
+        assert fl.alert_history[fl.alert_history.len() - 1] == st.alerts_total
+        assert fl.service_history[fl.service_history.len() - 1] == st.services_running
+        assert fl.disk_low_history[fl.disk_low_history.len() - 1] == st.disks_low
+        assert fl.p1_history[fl.p1_history.len() - 1] == st.p1
+        assert st.disks_healthy + st.disks_warning + st.disks_critical + st.disks_unknown == st.disks_total
+        for s in fl.servers {
+            if s.status == "offline" {
+                assert s.cpu == 0 && s.cpu_history.len() == 0
+                assert s.offline_since_minutes > 0 && s.last_check_minutes == s.offline_since_minutes
+            }
+        }
+    }
+    let many = dev_fleet("many")
+    assert many.servers.len() == 1000
+    let gh = group_health_list(many)
+    assert gh.len() >= 8
+    let clean_groups: u64 = 0
+    let mixed_groups: u64 = 0
+    for g in gh {
+        if g.offline + g.warn == 0 { clean_groups += 1 }
+        if g.offline > 0 && g.warn > 0 { mixed_groups += 1 }
+    }
+    assert clean_groups >= 3 && mixed_groups >= 5
+}
+
+test "safe_return rejects raw non-ascii and sgroup exact helpers ignore wildcards" {
+    assert safe_return("/servers/srv-münchen01", "/overview") == "/overview"
+    assert safe_return("/servers/srv-m%C3%BCnchen01", "/overview") == "/servers/srv-m%C3%BCnchen01"
+
+    let sel: Vec<str> = ["QA, Ops", "all"]
+    assert sgroup_matches("QA, Ops", sel)
+    assert !sgroup_matches("Ops", sel)
+    assert sgroup_matches("all", sel)
+    assert !sgroup_matches("Web", sel) // group named "all" never acts as wildcard
+    let empty_list: Vec<str> = []
+    assert sgroup_matches("Web", empty_list)
+    let toggled = sgroup_toggle_list(sel, "QA, Ops")
+    assert !sgroup_matches("QA, Ops", toggled)
+    assert sgroup_matches("all", toggled)
+}
+
+
+test "top repeat issue servers 7-day window and week-idle reset" {
+    let fl = sample_fleet()
+    let al = build_alerts(fl)
+    let top = top_repeat_from_alerts(al, 3u64)
+    assert top.len() == 3
+    assert top[0].server_id == "srv-sql01" && top[0].count == 3
+    assert top[1].server_id == "srv-backup01" && top[1].count == 2
+    assert reset_idle_count(5, 10080, ISSUE_WINDOW_MIN) == 5
+    assert reset_idle_count(5, 10081, ISSUE_WINDOW_MIN) == 0
+
+    let base = Alert {
+        id: "a-old", kind: "service-stopped", kind_label: "Service stopped", severity: "critical", severity_label: "Critical",
+        priority: "P1", server_id: "srv-old", server_name: "WIN-OLD", entity_id: "e1", entity_name: "svc", title: "Old", message: "m",
+        since_minutes: 10081, usage_pct: 0,
+    }
+    let keep = Alert { server_id: "srv-recent", since_minutes: 10080, ..base.clone() }
+    let pair: Vec<Alert> = [base, keep]
+    let one = top_repeat_issue_servers(pair, ISSUE_WINDOW_MIN, 3u64)
+    assert one.len() == 1
+    assert one[0].server_id == "srv-recent"
 }

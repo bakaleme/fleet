@@ -4,66 +4,60 @@
 /// Pure function over domain values — zero JS, strict-CSP external CSS classes.
 namespace fleet.ui
 
-priv fn group_state_bar(mut b: http.HtmlBuf, g: fleet.domain.GroupSummary) {
+priv fn group_state_bar(mut b: html.Buffer, g: fleet.domain.GroupSummary) {
     b.open("div", [("class", "gs-bar")])
-    b.open("svg", [("class", "gs-bar-svg"), ("viewBox", "0 0 1000 8"), ("preserveAspectRatio", "none"), ("aria-hidden", "true")])
-    if g.total > 0 {
-        let x0 = 0u64
-        let x1 = (g.online * 1000) / g.total
-        let x2 = ((g.online + g.warn) * 1000) / g.total
-        let x3 = 1000u64
-        if x1 > x0 {
-            b.open("rect", [("class", "gs-seg gs-ok"), ("x", "0"), ("y", "0"), ("width", "${x1}"), ("height", "8")])
-            b.close("rect")
-        }
-        if x2 > x1 {
-            b.open("rect", [("class", "gs-seg gs-warn"), ("x", "${x1}"), ("y", "0"), ("width", "${x2 - x1}"), ("height", "8")])
-            b.close("rect")
-        }
-        if x3 > x2 {
-            b.open("rect", [("class", "gs-seg gs-crit"), ("x", "${x2}"), ("y", "0"), ("width", "${x3 - x2}"), ("height", "8")])
-            b.close("rect")
-        }
-        if g.online > 0 && g.warn + g.offline > 0 {
-            b.open("line", [("class", "gs-grout"), ("x1", "${x1}"), ("x2", "${x1}"), ("y1", "0"), ("y2", "8"), ("vector-effect", "non-scaling-stroke")])
-            b.close("line")
-        }
-        if g.offline > 0 && g.online + g.warn > 0 {
-            b.open("line", [("class", "gs-grout"), ("x1", "${x2}"), ("x2", "${x2}"), ("y1", "0"), ("y2", "8"), ("vector-effect", "non-scaling-stroke")])
-            b.close("line")
+    b.element_with("svg", { t => put_attrs(mut t, [("class", "gs-bar-svg"), ("viewBox", "0 0 1000 8"), ("preserveAspectRatio", "none"), ("aria-hidden", "true")]) }) { sv =>
+        if g.total > 0 {
+            let x0 = 0u64
+            let x1 = (g.online * 1000) / g.total
+            let x2 = ((g.online + g.warn) * 1000) / g.total
+            let x3 = 1000u64
+            if x1 > x0 {
+                sv.void_element("rect", [("class", "gs-seg gs-ok"), ("x", "0"), ("y", "0"), ("width", "${x1}"), ("height", "8")])
+            }
+            if x2 > x1 {
+                sv.void_element("rect", [("class", "gs-seg gs-warn"), ("x", "${x1}"), ("y", "0"), ("width", "${x2 - x1}"), ("height", "8")])
+            }
+            if x3 > x2 {
+                sv.void_element("rect", [("class", "gs-seg gs-crit"), ("x", "${x2}"), ("y", "0"), ("width", "${x3 - x2}"), ("height", "8")])
+            }
+            if g.online > 0 && g.warn + g.offline > 0 {
+                sv.void_element("line", [("class", "gs-grout"), ("x1", "${x1}"), ("x2", "${x1}"), ("y1", "0"), ("y2", "8"), ("vector-effect", "non-scaling-stroke")])
+            }
+            if g.offline > 0 && g.online + g.warn > 0 {
+                sv.void_element("line", [("class", "gs-grout"), ("x1", "${x2}"), ("x2", "${x2}"), ("y1", "0"), ("y2", "8"), ("vector-effect", "non-scaling-stroke")])
+            }
         }
     }
-    b.close("svg")
     b.close("div")
 }
 
-priv fn state_legend_item(mut b: http.HtmlBuf, gname: str, label: str, count: u64, status_q: str, tone: str) {
+priv fn state_legend_item(mut b: html.Buffer, gname: str, label: str, count: u64, status_q: str, tone: str) {
     if count > 0 {
         let href = build_href("/servers", [("sgroup", gname.clone()), ("status", status_q.clone())])
         b.open("a", [("class", "gs-lg"), ("href", href), ("title", "Filter ${gname} servers by ${label}")])
         b.open("span", [("class", "s-dot ${tone}"), ("aria-hidden", "true")])
         b.close("span")
-        b.elem("span", [], "${count} ${label}")
+        b.element("span", [], "${count} ${label}")
         b.close("a")
     } else {
         b.open("span", [("class", "gs-lg is-zero")])
         b.open("span", [("class", "s-dot"), ("aria-hidden", "true")])
         b.close("span")
-        b.elem("span", [], "0 ${label}")
+        b.element("span", [], "0 ${label}")
         b.close("span")
     }
 }
 
-priv fn group_metric(mut b: http.HtmlBuf, label: str, avg: u64, reachable: u64, series: Vec<u64>, gname: str) {
+priv fn group_metric(mut b: html.Buffer, label: str, avg: u64, reachable: u64, series: Vec<u64>, gname: str) {
     b.open("div", [("class", "gs-metric")])
-    b.open("div", [("class", "gs-m-top")])
-    b.elem("span", [("class", "gs-m-label")], label)
+    b.element("span", [("class", "gs-m-label")], label)
+    b.open("div", [("class", "gs-m-mid")])
     if reachable == 0 {
-        b.elem("span", [("class", "gs-m-val is-stale")], "—")
+        b.element("span", [("class", "gs-m-val is-stale")], "—")
     } else {
-        b.elem("span", [("class", "gs-m-val")], "${avg}%")
+        b.element("span", [("class", "gs-m-val")], "${avg}%")
     }
-    b.close("div")
     if reachable > 0 {
         mini_bars(mut b, SparkSpec {
             values: series.clone(),
@@ -71,17 +65,18 @@ priv fn group_metric(mut b: http.HtmlBuf, label: str, avg: u64, reachable: u64, 
             tip: "${label} among ${reachable} reachable servers in ${gname} over the last hour on 0-100% scale (now ${avg}%)",
         })
     } else {
-        b.elem("div", [("class", "gs-no-bars")], "No live telemetry")
+        b.element("div", [("class", "gs-no-bars")], "No live telemetry")
     }
+    b.close("div")
     let sub_txt = if reachable == 0 { "no reachable servers" } else { "avg among ${reachable} reachable" }
-    b.elem("span", [("class", "gs-m-sub")], sub_txt)
+    b.element("span", [("class", "gs-m-sub")], sub_txt)
     b.close("div")
 }
 
-priv fn group_card(mut b: http.HtmlBuf, g: fleet.domain.GroupSummary) {
+priv fn group_card(mut b: html.Buffer, g: fleet.domain.GroupSummary) {
     b.open("article", [("class", "panel gs-card")])
     b.open("div", [("class", "gs-head")])
-    b.open("a", [("class", "gs-name"), ("href", build_href("/servers", [("sgroup", g.name.clone())]))])
+    b.open("a", [("class", "gs-name"), ("href", build_href("/servers", [("sgroup", g.name.clone())])), ("title", g.name.clone())])
     b.text(g.name)
     b.close("a")
     if g.offline > 0 {
@@ -102,8 +97,8 @@ priv fn group_card(mut b: http.HtmlBuf, g: fleet.domain.GroupSummary) {
     b.close("div")
 
     b.open("div", [("class", "gs-metrics")])
-    group_metric(mut b, "Avg CPU", g.avg_cpu, g.reachable, g.cpu_series.clone(), g.name)
-    group_metric(mut b, "Avg memory", g.avg_ram, g.reachable, g.ram_series.clone(), g.name)
+    group_metric(mut b, "Avg CPU", g.avg_cpu, g.reachable, g.cpu_series, g.name)
+    group_metric(mut b, "Avg memory", g.avg_ram, g.reachable, g.ram_series, g.name)
     b.close("div")
 
     b.open("div", [("class", "gs-foot")])
@@ -121,8 +116,8 @@ priv fn group_card(mut b: http.HtmlBuf, g: fleet.domain.GroupSummary) {
     b.close("article")
 }
 
-pub fn groups_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: fleet.domain.Filter, has_custom: bool) -> http.SafeHtml {
-    let b = http.HtmlBuf.with_capacity(98304)
+pub fn groups_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: fleet.domain.Filter, has_custom: bool) -> html.Html {
+    let b = html.Buffer.with_capacity(98304)
     let sort_key = if f.sort.len() > 0 { f.sort.clone() } else { "issues" }
     let eff_dir = if f.sort == "" { "desc" } else { f.dir.clone() }
     let groups = fleet.domain.group_summaries(fl, alerts, sort_key, eff_dir)
@@ -137,7 +132,9 @@ pub fn groups_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: f
         else { healthy += 1 }
     }
 
-    page_head(mut b, "Server groups", "${total_groups} main-tag groups · ${fl.servers.len()} Windows servers · first tag is main tag · averages among reachable", "All servers", "/servers")
+    let group_noun = if total_groups == 1 { "group" } else { "groups" }
+    let server_noun = if fl.servers.len() == 1 { "server" } else { "servers" }
+    page_head(mut b, "Server groups", "${total_groups} main-tag ${group_noun} · ${fl.servers.len()} Windows ${server_noun} · first tag is main tag · averages among reachable", "All servers", "/servers")
 
     // Posture summary strip (typographic cells, no filler pills)
     b.open("div", [("class", "gs-summary"), ("role", "group"), ("aria-label", "Group posture summary")])
@@ -149,15 +146,15 @@ pub fn groups_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: f
     ]
     for c in cells {
         b.open("div", [("class", "gs-stat")])
-        b.elem("span", [("class", "gs-stat-label")], c.0)
-        b.elem("span", [("class", "gs-stat-val")], "${c.1}")
+        b.element("span", [("class", "gs-stat-label")], c.0)
+        b.element("span", [("class", "gs-stat-val")], "${c.1}")
         b.close("div")
     }
     b.close("div")
 
     // Sort controls (native GET links via sort_url; theme param carried automatically)
     b.open("div", [("class", "gs-sort-row")])
-    b.elem("span", [("class", "sort-label muted")], "Sort")
+    b.element("span", [("class", "sort-label muted")], "Sort")
     let sorts: Vec<(str, str, str)> = [
         ("issues", "Issues first", "desc"),
         ("name", "Name", "asc"),
@@ -174,11 +171,15 @@ pub fn groups_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: f
     }
     b.close("div")
 
-    b.open("div", [("class", "gs-grid")])
-    for g in groups {
-        group_card(mut b, g)
+    if groups.len() == 0 {
+        empty_state(mut b, "No server groups", "Groups appear once servers report a main tag.", keep_url("/servers", f, []), "View servers", "server")
+    } else {
+        b.open("div", [("class", "gs-grid")])
+        for g in groups {
+            group_card(mut b, g)
+        }
+        b.close("div")
     }
-    b.close("div")
 
     shell("Server groups — Fleet", "Groups", "/groups", "", "/groups", fl, alerts, f, "groups", "", has_custom, b.finish())
 }

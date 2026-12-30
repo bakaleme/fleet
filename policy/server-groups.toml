@@ -1,6 +1,6 @@
 # server-groups.toml — curated server groups and selected monitoring scope
 # Human/Git-owned. Fleetview reads and validates this file but NEVER writes to it.
-# Schema and semantics: ../ARCHITECTURE.md (Section 3).
+# Schema and semantics: ../planning/ARCHITECTURE.md (Section 3).
 
 version = 1
 

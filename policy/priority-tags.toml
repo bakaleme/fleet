@@ -1,7 +1,7 @@
 # priority-tags.toml — curated priority and tag policy for server groups and items
 # Human/Git-owned. Fleetview reads and validates this file but NEVER writes to it.
 # Browser edits (when enabled below) go to local-overrides.toml in the runtime data directory.
-# Schema and precedence: ../ARCHITECTURE.md (Section 4).
+# Schema and precedence: ../planning/ARCHITECTURE.md (Section 4).
 
 version = 1
 

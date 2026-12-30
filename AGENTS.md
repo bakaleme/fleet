@@ -60,7 +60,7 @@ Expected in prototype (avoid false positives): group = `main_tag` (`tags[0]`/`Un
   - **Never commit, push, force-push or create branches unless user explicitly asks.** Leave changes uncommitted locally.
   - **Docs and scripts are tracked:** `README.md`, `AGENTS.md`, `DESIGN.md`, `planning/*.md`, `prototype/*.md`, and `script/` live in the repo — keep links in tracked docs valid on GitHub.
   - **`docs/` holds tracked Pages output** (`https://bakaleme.github.io/fleet/`; GitHub Pages source `main` `/docs`). Run `prototype/build-site.sh` after UI changes and commit `docs/`; publish only when asked.
-  - **`classic-yellow` branch** = yellow warning `#ebb432`; **`main`** = monochrome status (`DESIGN.md` §6.1). Don't mix.
+  - **`main`** = monochrome status (`DESIGN.md` §6.1); alternate color schemes ship only as themes (`crimson-light`, `high-contrast`).
 
 ## 5. Terms and Neutrality
 

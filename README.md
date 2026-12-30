@@ -30,5 +30,5 @@ cd prototype
 
 ## Branches and local notes
 
-- `main` status colors are monochrome (white OK, grey degraded, crimson critical). Branch `classic-yellow` keeps yellow warning (`#ebb432`).
+- `main` status colors are monochrome (white OK, grey degraded, crimson critical); color variants come from the `crimson-light` and `high-contrast` themes.
 - Agent working rules and design specs are tracked in the repo: [AGENTS.md](AGENTS.md), [DESIGN.md](DESIGN.md), [planning/](planning/), and [prototype/AGENTS.md](prototype/AGENTS.md). Future Nagios/TOML target specs live in `planning/` and are not implemented yet.

@@ -74,7 +74,7 @@ External CSS only (`styles.css` + generated `themes/*.css` — never hand-edit g
 | `--sev-ok-ink` / `--sev-warn-ink` / `--sev-crit-ink` | `#ffffff` / `#e6e6e6` / `#ff4258` | Status inks |
 | `--sev-info` / `--sev-info-ink` / `--chart-2` | `#a2a2a2` / `#a2a2a2` / `#e6e6e6` | Info + RAM line |
 
-Other themes keep legible hues (never white OK on light): `crimson-light` fills `#16a34a`/`#d97706`/`#2563eb` (inks `#166534`/`#92400e`/`#1d4ed8`), `high-contrast` fills `#4ade80`/`#fbd338`/`#38bdf8` (warn ink `#fbd338`). `main` = monochrome above; `classic-yellow` branch = yellow warn `#ebb432` (never mix onto `main`).
+Other themes keep legible hues (never white OK on light): `crimson-light` fills `#16a34a`/`#d97706`/`#2563eb` (inks `#166534`/`#92400e`/`#1d4ed8`), `high-contrast` fills `#4ade80`/`#fbd338`/`#38bdf8` (warn ink `#fbd338`). `main` = monochrome above; alternate schemes ship only as themes (`crimson-light`, `high-contrast`).
 
 ### 6.2 Typography
 

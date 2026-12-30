@@ -55,7 +55,7 @@ Dependency graph is acyclic by namespace: `domain` ← `store`/`ui` ← `web`/`t
 | `tools/theme_gen.blood` | Writes `static/themes/<id>.css` |
 | `tools/site_gen.blood` | Static Pages exporter into `SITE_OUT_DIR` (default `../docs`); relative URLs, safe GET forms, CSP meta, copies `static/` + `icon_names()` SVGs. `./build-site.sh` cleans and builds `../docs` (tracked on `main`, served by GitHub Pages `main` `/docs`) |
 
-**Dev fixture switch (`break-ui`):** run server with `FLEET_DEV_DATA_SWITCH=1` to show bottom-center `Demo data / Worst case / Empty / One / 1,000 rows` links (`?data=demo|worst|empty|one|many`, persisted via `filter_pairs` `data` param, `"demo"` omitted from URLs). Without env var, toggle is never rendered and `?data=` is ignored (Pages export runs without it). Keep fixtures for regression tests after fixes.
+**Dev fixture switch (`break-ui`):** run server with `FLEET_DEV_DATA_SWITCH=1` to show bottom-center `Demo data / Worst case / Empty / One / 1,000 rows` links (`?data=demo|worst|empty|one|many`, persisted via `filter_pairs` `data` param, `"demo"` omitted from URLs). Only Demo data is mutable and shows `Tick`; worst/one/many/empty are static fixtures with self-consistent histories. Without env var, toggle is never rendered and `?data=` is ignored (Pages export runs without it). Keep fixtures for regression tests after fixes.
 
 ## 4. Blood Idioms (per `blood guide style/ownership/effects/traps`)
 

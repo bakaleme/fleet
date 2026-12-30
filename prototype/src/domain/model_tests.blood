@@ -685,7 +685,7 @@ test "disk usage round-half-up boundary, unknown capacity stats and share slots"
 }
 
 test "dev break-ui fixtures have self-consistent histories and offline fields" {
-    for mode in ["worst", "many"] {
+    for mode in ["one", "worst", "many"] {
         let fl = dev_fleet(mode)
         let al = build_alerts(fl)
         let st = compute_stats(fl, al)
@@ -694,7 +694,13 @@ test "dev break-ui fixtures have self-consistent histories and offline fields" {
         assert fl.alert_history[fl.alert_history.len() - 1] == st.alerts_total
         assert fl.service_history[fl.service_history.len() - 1] == st.services_running
         assert fl.disk_low_history[fl.disk_low_history.len() - 1] == st.disks_low
+        assert fl.storage_history[fl.storage_history.len() - 1] == st.disks_used_pct
         assert fl.p1_history[fl.p1_history.len() - 1] == st.p1
+        for v in fl.reach_history { assert v <= st.servers_total }
+        for v in fl.service_history { assert v <= st.services_total }
+        for v in fl.disk_low_history { assert v <= st.disks_total }
+        for v in fl.storage_history { assert v <= 100 }
+        for v in fl.p1_history { assert v <= st.alerts_total }
         assert st.disks_healthy + st.disks_warning + st.disks_critical + st.disks_unknown == st.disks_total
         for s in fl.servers {
             if s.status == "offline" {
@@ -703,6 +709,22 @@ test "dev break-ui fixtures have self-consistent histories and offline fields" {
             }
         }
     }
+    let one = dev_fleet("one")
+    assert one.servers.len() == 1 && build_alerts(one).len() == 2
+    let worst = dev_fleet("worst")
+    let worst_stats = compute_stats(worst, build_alerts(worst))
+    assert worst_stats.p1 < worst_stats.alerts_total / 2 && worst_stats.p3 > 0
+    let offline_p1: u64 = 0
+    let offline_n: u64 = 0
+    for s in worst.servers {
+        if s.status == "offline" {
+            offline_n += 1
+            if s.priority == "P1" { offline_p1 += 1 }
+        }
+    }
+    assert offline_n > 0 && offline_p1 > 0 && offline_p1 < offline_n
+    let many_stats = compute_stats(dev_fleet("many"), build_alerts(dev_fleet("many")))
+    assert many_stats.p1 < many_stats.alerts_total / 2 && many_stats.p3 > 0
     let many = dev_fleet("many")
     assert many.servers.len() == 1000
     let gh = group_health_list(many)
@@ -714,6 +736,44 @@ test "dev break-ui fixtures have self-consistent histories and offline fields" {
         if g.offline > 0 && g.warn > 0 { mixed_groups += 1 }
     }
     assert clean_groups >= 3 && mixed_groups >= 5
+}
+
+test "dev fixtures keep valid references, statuses and bounded values" {
+    for mode in ["one", "worst", "many"] {
+        let fl = dev_fleet(mode)
+        let sids: Vec<str> = []
+        for s in fl.servers {
+            assert valid_priority(s.priority)
+            assert s.status == "online" || s.status == "warning" || s.status == "offline"
+            assert s.cpu <= 100 && s.ram <= 100
+            for v in s.cpu_history { assert v <= 100 }
+            for v in s.ram_history { assert v <= 100 }
+            assert s.tags.len() <= MAX_TAGS
+            for tag in s.tags { assert char_count(tag) <= MAX_TAG_LEN }
+            for known in sids { assert known != s.id }
+            sids.push(s.id.clone())
+        }
+        let svc_ids: Vec<str> = []
+        for svc in fl.services {
+            if find_server(fl, svc.server_id) is .None { assert false }
+            assert valid_priority(svc.priority)
+            assert svc.status == "running" || svc.status == "stopped" || svc.status == "paused"
+            for known in svc_ids { assert known != svc.id }
+            svc_ids.push(svc.id.clone())
+        }
+        let disk_ids: Vec<str> = []
+        let slots: Vec<str> = []
+        for d in fl.disks {
+            if find_server(fl, d.server_id) is .None { assert false }
+            assert valid_priority(d.priority)
+            assert d.used_gb <= d.total_gb
+            let slot = "${d.server_id}:${d.letter}"
+            for known in slots { assert known != slot }
+            for known in disk_ids { assert known != d.id }
+            disk_ids.push(d.id.clone())
+            slots.push(slot)
+        }
+    }
 }
 
 test "safe_return rejects raw non-ascii and sgroup exact helpers ignore wildcards" {

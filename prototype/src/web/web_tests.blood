@@ -36,6 +36,19 @@ fn server_priority(fl: fleet.domain.Fleet, id: str) -> str {
     ""
 }
 
+test "dev fixture switch shows Tick only for mutable demo data" {
+    let fl = fleet.domain.sample_fleet()
+    let alerts = fleet.domain.build_alerts(fl)
+    let demo = fleet.ui.overview_page(fl, alerts, fleet.domain.Filter { data_mode: "demo" }, false).into_str()
+    assert demo.contains("data-switch") && demo.contains("ds-tick")
+    for mode in ["worst", "one", "many", "empty"] {
+        let ffl = fleet.domain.dev_fleet(mode)
+        let falerts = fleet.domain.build_alerts(ffl)
+        let page = fleet.ui.overview_page(ffl, falerts, fleet.domain.Filter { data_mode: mode.clone() }, false).into_str()
+        assert page.contains("data-switch") && !page.contains("ds-tick")
+    }
+}
+
 test "all pages render HTML with fonts and zero JavaScript plus strict headers" {
     provide { std.sys.Host, fleet.store.FleetStore.InMemory, fleet.web.FleetApp } {
         let paths = ["/", "/overview", "/servers", "/services", "/disks", "/alerts", "/groups", "/design", "/search", "/search?q=sql", "/servers/srv-sql01"]

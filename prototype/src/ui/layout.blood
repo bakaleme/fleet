@@ -514,11 +514,13 @@ priv fn shell(
             b.text(m.1)
             b.close("a")
         }
-        let ret = filter_url(path, f)
-        b.open("form", [("method", "post"), ("action", "/simulate"), ("class", "data-switch-form")])
-        hidden_input(mut b, "return", ret)
-        b.element("button", [("type", "submit"), ("class", "ds-tick"), ("title", "Simulate live sample tick"), ("aria-label", "Simulate live data tick")], "Tick")
-        b.close("form")
+        if f.data_mode == "demo" {
+            let ret = filter_url(path, f)
+            b.open("form", [("method", "post"), ("action", "/simulate"), ("class", "data-switch-form")])
+            hidden_input(mut b, "return", ret)
+            b.element("button", [("type", "submit"), ("class", "ds-tick"), ("title", "Simulate live sample tick"), ("aria-label", "Simulate live data tick")], "Tick")
+            b.close("form")
+        }
         b.close("nav")
     }
 

@@ -53,12 +53,12 @@ pub fn with_fixture_histories(fl: Fleet, seed: u64) -> Fleet {
         f.p1_history = fixture_wave(st.p1, pa, st.alerts_total)
     } else {
         let sp_big = if st.services_total > 100 { st.services_running / 8 } else { 3u64 }
-        f.reach_history = fixture_series(st.servers_reachable, if st.servers_reachable > 30 { 5u64 } else { 1u64 }, seed, 0)
-        f.alert_history = fixture_series(st.alerts_total, 4, seed + 1, 0)
-        f.service_history = fixture_series(st.services_running, sp_big, seed + 2, 0)
-        f.disk_low_history = fixture_series(st.disks_low, 3, seed + 3, 0)
+        f.reach_history = fixture_series(st.servers_reachable, if st.servers_reachable > 30 { 5u64 } else { 1u64 }, seed, st.servers_total)
+        f.alert_history = fixture_series(st.alerts_total, 4, seed + 1, st.alerts_total)
+        f.service_history = fixture_series(st.services_running, sp_big, seed + 2, st.services_total)
+        f.disk_low_history = fixture_series(st.disks_low, 3, seed + 3, st.disks_total)
         f.storage_history = fixture_series(st.disks_used_pct, 3, seed + 4, 100)
-        f.p1_history = fixture_series(st.p1, 2, seed + 5, 0)
+        f.p1_history = fixture_series(st.p1, 2, seed + 5, st.alerts_total)
     }
     f
 }
@@ -82,6 +82,7 @@ priv fn one_fleet() -> Fleet {
     let s = base.servers[0].clone()
     s.id = "srv-only01"
     s.name = "WIN-ONLY01"
+    s.role = "SQL Database Server"
     s.status = "online"
     s.priority = "P1"
     s.tags = ["Prod"]
@@ -92,41 +93,55 @@ priv fn one_fleet() -> Fleet {
     s.ram_history = [48, 49, 50, 49, 51, 50, 52, 51, 52, 51, 52, 52]
 
     let svc_ok = base.services[0].clone()
-    svc_ok.id = "svc-only01-1"
+    svc_ok.id = "svc-only01-sqlagent"
     svc_ok.server_id = s.id.clone()
-    svc_ok.status = "running"
+    svc_ok.name = "SQLSERVERAGENT"
     svc_ok.display_name = "SQL Server Agent"
+    svc_ok.status = "running"
+    svc_ok.start_type = "Automatic"
+    svc_ok.priority = "P2"
 
     let svc_fail = base.services[0].clone()
-    svc_fail.id = "svc-only01-2"
+    svc_fail.id = "svc-only01-spooler"
     svc_fail.server_id = s.id.clone()
-    svc_fail.status = "stopped"
+    svc_fail.name = "Spooler"
     svc_fail.display_name = "Print Spooler"
-    svc_fail.stopped_since_minutes = 47
+    svc_fail.status = "stopped"
+    svc_fail.start_type = "Automatic"
+    svc_fail.priority = "P4"
+    svc_fail.stopped_since_minutes = 12
 
     let dsk_ok = base.disks[0].clone()
     dsk_ok.id = "dsk-only01-c"
     dsk_ok.server_id = s.id.clone()
-    dsk_ok.used_gb = dsk_ok.total_gb / 2
+    dsk_ok.letter = "C"
+    dsk_ok.label = "System"
+    dsk_ok.total_gb = 240
+    dsk_ok.used_gb = 120
+    dsk_ok.priority = "P2"
     dsk_ok.low_since_minutes = 0
 
     let dsk_fail = base.disks[0].clone()
     dsk_fail.id = "dsk-only01-d"
     dsk_fail.server_id = s.id.clone()
-    dsk_fail.used_gb = dsk_fail.total_gb - 1
-    dsk_fail.low_since_minutes = 120
+    dsk_fail.letter = "D"
+    dsk_fail.label = "Data"
+    dsk_fail.total_gb = 240
+    dsk_fail.used_gb = 230
+    dsk_fail.priority = "P2"
+    dsk_fail.low_since_minutes = 20
 
     Fleet {
         servers: [s],
         services: [svc_ok, svc_fail],
         disks: [dsk_ok, dsk_fail],
         // Explicit fixture histories with last-step delta of 1 to exercise pluralization ("Down 1 ...").
-        reach_history: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1],
-        alert_history: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1],
+        reach_history: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+        alert_history: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2],
         service_history: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1],
-        disk_low_history: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-        storage_history: [50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50, 50],
-        p1_history: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1],
+        disk_low_history: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1],
+        storage_history: [68, 69, 70, 70, 71, 71, 72, 72, 73, 73, 73, 73],
+        p1_history: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     }
 }
 
@@ -141,14 +156,16 @@ priv fn worst_fleet() -> Fleet {
     let disks: Vec<Disk> = []
     let statuses: Vec<str> = ["online", "online", "warning", "offline"]
     let prios: Vec<str> = ["P1", "P2", "P3", "P4"]
+    let gtags: Vec<str> = ["Prod", "Web", "Data", "Storage", "Identity", "Mail", "Lab", "Monitoring", "Edge", "Core"]
 
     for i in 0..64u64 {
         let s = base.servers[i % base.servers.len()].clone()
         s.id = "srv-wc-${i}"
         s.name = "WIN-NODE${i}.corp.example.com"
         s.status = statuses[i % 4].clone()
-        s.priority = prios[i % 4].clone()
-        s.tags = ["Prod"]
+        s.priority = prios[(i + i / 4) % 4].clone()
+        s.tags = [gtags[i % gtags.len()].clone()]
+        if i % 3 == 0 { s.tags.push("Production") }
         s.cpu = 35 + (i % 50)
         s.ram = 40 + (i % 45)
         s.uptime_hours = 100 + i
@@ -238,11 +255,14 @@ priv fn worst_fleet() -> Fleet {
         }
 
         let sid = s.id.clone()
+        let spri = s.priority.clone()
         for k in 0..3u64 {
-            services.push(make_service(base.services[k % base.services.len()], sid, i, k))
+            let svc_t = base.services[(i * 3 + k) % base.services.len()]
+            services.push(make_service(svc_t, sid, spri, i, k))
         }
         for k in 0..2u64 {
-            disks.push(make_disk(base.disks[k % base.disks.len()], sid, i, k))
+            let dsk_t = base.disks[(i * 2 + k) % base.disks.len()]
+            disks.push(make_disk(dsk_t, sid, spri, i, k))
         }
         servers.push(s)
     }
@@ -273,35 +293,42 @@ priv fn many_group_index(i: u64) -> u64 {
     9u64
 }
 
-priv fn make_service(t: Service, server_id: str, si: u64, k: u64) -> Service {
+priv fn make_service(t: Service, server_id: str, pri: str, si: u64, k: u64) -> Service {
     let s = t.clone()
     s.id = "svc-wc-${si}-${k}"
     s.server_id = server_id.clone()
+    s.priority = pri.clone()
+    s.stopped_since_minutes = 0
     if si == 1 && k == 0 {
         s.display_name = "SQL Server Database Engine (MSSQLSERVERPROD01) <b>Primary</b> & Agent"
         s.name = "MSSQLSERVER$$PRODINSTANCE01"
+        s.status = "stopped"
+        s.stopped_since_minutes = 15
     } else if si == 2 && k == 0 {
         s.display_name = "Sicherung Überprüfen (Äpfel) Nachts"
         s.name = "BackupÜberwachung"
-    } else if si % 3 == 0 {
         s.status = "stopped"
-        s.stopped_since_minutes = 2879
-        s.display_name = "SQL Server Agent (Instance01) Background Synchronization Service"
-    } else if si % 5 == 0 {
+        s.stopped_since_minutes = 2880
+    } else if (si + k * 3) % 23 == 0 {
+        s.status = "stopped"
+        s.stopped_since_minutes = 30 + (si * 17) % 2800
+    } else if (si * 3 + k) % 37 == 0 {
         s.status = "paused"
-        s.stopped_since_minutes = 120 // duration set on non-stopped row (timer label guard test)
+        s.stopped_since_minutes = 120 // duration on non-stopped row (timer label guard test)
     } else {
         s.status = "running"
-        s.stopped_since_minutes = if k == 1 { 95u64 } else { 0u64 }
+        s.stopped_since_minutes = if k == 1 && si % 5 == 0 { 95u64 } else { 0u64 }
     }
     s
 }
 
-priv fn make_disk(t: Disk, server_id: str, si: u64, k: u64) -> Disk {
+priv fn make_disk(t: Disk, server_id: str, pri: str, si: u64, k: u64) -> Disk {
     let d = t.clone()
     d.id = "dsk-wc-${si}-${k}"
     d.server_id = server_id.clone()
-    d.letter = if k == 0 { "C" } else { "D" }
+    d.priority = pri.clone()
+    d.letter = if k == 0 { "C" } else if k == 1 { "D" } else { "E" }
+    d.label = if k == 0 { "System" } else if k == 1 { "Data" } else { "Logs" }
     d.total_gb = 200
     if si == 4 && k == 0 {
         d.used_gb = 0 // unknown capacity -> tests 0% Healthy conflation
@@ -310,18 +337,27 @@ priv fn make_disk(t: Disk, server_id: str, si: u64, k: u64) -> Disk {
         d.low_since_minutes = 0
     } else if si == 5 && k == 0 {
         d.used_gb = 169 // 84.5% exact -> tests round vs floor at 85 boundary
+        d.low_since_minutes = 0
     } else if si == 6 && k == 0 {
         d.used_gb = 170 // exactly 85%
         d.low_since_minutes = 120
     } else if si == 7 && k == 0 {
         d.used_gb = 183 // 91.5% exact -> 92 rounding boundary
+        d.low_since_minutes = 90
     } else if si == 8 && k == 0 {
         d.used_gb = 184 // 92% exact
+        d.low_since_minutes = 60
     } else if si == 9 && k == 0 {
         d.used_gb = 100 // 50% healthy with leftover timer
         d.low_since_minutes = 120
+    } else if si % 29 == 0 && k == 1 {
+        d.used_gb = 190 // 95% critical
+        d.low_since_minutes = 75
+    } else if si % 13 == 0 && k == 1 {
+        d.used_gb = 176 // 88% warning
+        d.low_since_minutes = 45
     } else {
-        d.used_gb = 120 + (si % 60)
+        d.used_gb = 60 + (si % 100)
         d.low_since_minutes = 0
     }
     d
@@ -376,8 +412,15 @@ priv fn many_fleet() -> Fleet {
             s.ram_history = []
         }
         let sid = s.id.clone()
-        for k in 0..4u64 { services.push(make_service(base.services[k % base.services.len()], sid, i, k)) }
-        for k in 0..3u64 { disks.push(make_disk(base.disks[k % base.disks.len()], sid, i, k)) }
+        let spri = s.priority.clone()
+        for k in 0..4u64 {
+            let svc_t = base.services[(i * 4 + k) % base.services.len()]
+            services.push(make_service(svc_t, sid, spri, i, k))
+        }
+        for k in 0..3u64 {
+            let dsk_t = base.disks[(i * 3 + k) % base.disks.len()]
+            disks.push(make_disk(dsk_t, sid, spri, i, k))
+        }
         servers.push(s)
     }
     with_fixture_histories(Fleet {

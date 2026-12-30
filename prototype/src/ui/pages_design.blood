@@ -224,7 +224,7 @@ pub fn design_system_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert
         ("Popovers & menus", "Native popovers for facet and priority menus; native details/summary for nav groups, theme menu, filters and server checklist."),
         ("Hover & motion safety", "Hover effects only on fine pointers; reduced-motion turns off movement without hiding information."),
         ("Touch ergonomics", "16px inputs prevent iOS zoom; small icon buttons and rows get larger tap targets."),
-        ("Scrollbars & layout", "Native scrolling with hidden scrollbars; Overview uses two columns from 680px and one below."),
+        ("Scrollbars & layout", "Inner scroll regions share one thin scrollbar and fade; Overview uses two columns from 680px and one below."),
         ("Data honesty", "Missing or stale values show — or Last known; averages include reachable servers only; counts and severity stay consistent."),
         ("Zero JS & strict CSP", "No browser scripts; external styles and SVG geometry only, with a strict content security policy."),
     ]

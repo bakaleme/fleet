@@ -164,7 +164,7 @@ test "Server checklist dropdown supports type-and-check flow via GET forms" {
         let typed = body_of(get("/services?fq=sql&open_dd=server&server=srv-dc01"))
         assert typed.contains("<details class=\"filter-dd filter-dd-native\" open=\"open\">")
         let i_input = typed.find("id=\"fq-input-server\"") ?? 0
-        let i0 = find_from(typed, "class=\"filter-dd-list\"", i_input)
+        let i0 = find_from(typed, "class=\"filter-dd-list", i_input)
         let i1 = find_from(typed, "</details>", i0)
         let i_apply = find_from(typed, "class=\"dd-apply-row\"", i_input)
         assert i_apply > i_input && i_apply < i0 // Apply selection sits above list
@@ -347,6 +347,27 @@ test "alerts page renders all 10 unframed alert boxes and valid severity facets"
         assert html.contains("Open server →")
         assert html.contains("aria-label=\"Open WIN-SQL01\"")
         assert html.contains("title=\"Open WIN-SQL01\"")
+    }
+}
+
+test "overview alerts reuse shared sort and compact alert component with shared scroll regions" {
+    provide { std.sys.Host, fleet.store.FleetStore.InMemory, fleet.web.FleetApp } {
+        let html = body_of(get("/overview"))
+        assert html.contains("class=\"side-nav scroll-region scroll-fade-y\"")
+        assert html.contains("class=\"mini-alerts scroll-region scroll-fade-y\"")
+        assert html.contains("class=\"mini-alert crit\"") && html.contains("class=\"mini-alert-server\"") && html.contains("class=\"mini-alert-meta\"")
+        let fl = fleet.store.FleetStore.snapshot()
+        let alerts = fleet.domain.build_alerts(fl)
+        fleet.domain.sort_alerts(mut alerts)
+        let first = alerts[0]
+        let last_shown = alerts[9]
+        let p1 = html.find(first.title.clone()) ?? html.len()
+        let p2 = html.find(last_shown.title.clone()) ?? html.len()
+        assert p1 < p2
+        let worst = body_of(get("/servers?data=worst"))
+        assert worst.contains("class=\"table-scroll scroll-region\"")
+        let filtered = body_of(get("/servers"))
+        assert filtered.contains("class=\"filter-dd-list scroll-region\"")
     }
 }
 

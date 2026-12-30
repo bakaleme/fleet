@@ -416,17 +416,8 @@ priv fn fleet_state_breakdown_card(mut b: html.Buffer, stats: fleet.domain.Stats
 }
 
 priv fn active_alerts_card(mut b: html.Buffer, alerts: Vec<fleet.domain.Alert>, stats: fleet.domain.Stats, f: fleet.domain.Filter) {
-    // Sort by priority (P1 first), then oldest first, so triage is priority-first.
     let sorted_alerts = alerts.clone()
-    sorted_alerts.sort_by { a, b => {
-        let sa = if a.severity == "critical" { 0u64 } else if a.severity == "warning" { 1u64 } else { 2u64 }
-        let sb = if b.severity == "critical" { 0u64 } else if b.severity == "warning" { 1u64 } else { 2u64 }
-        if sa != sb { return sa.cmp(sb) }
-        let ra = fleet.domain.priority_rank(a.priority)
-        let rb = fleet.domain.priority_rank(b.priority)
-        if ra != rb { return ra.cmp(rb) }
-        a.since_minutes.cmp(b.since_minutes)
-    } }
+    fleet.domain.sort_alerts(mut sorted_alerts)
     let alert_limit = if sorted_alerts.len() < 12 { sorted_alerts.len() } else { 12 }
     b.open("section", [("class", "panel ov-alerts")])
     b.open("div", [("class", "panel-head")])
@@ -440,24 +431,14 @@ priv fn active_alerts_card(mut b: html.Buffer, alerts: Vec<fleet.domain.Alert>, 
     b.text("View all →")
     b.close("a")
     b.close("div")
-    b.open("div", [("class", "mini-alerts")])
+    b.open("div", [("class", "mini-alerts scroll-region scroll-fade-y")])
     if alert_limit == 0 {
         b.element("div", [("class", "ov-empty-box")], "No active alerts across the fleet")
     }
     for i in 0..alert_limit {
         let a = sorted_alerts[i]
-        let cls = if a.severity == "critical" { "mini-alert crit" } else if a.severity == "warning" { "mini-alert warn" } else { "mini-alert info" }
-        b.open("a", [("class", cls), ("href", build_href(fleet.domain.server_url(a.server_id), [("theme", f.theme.clone()), ("data", data_qparam(f))])), ("title", a.title.clone())])
-        b.open("span", [("class", "mini-alert-icon"), ("aria-hidden", "true")])
-        let mshape = if a.severity == "critical" { "triangle" } else if a.severity == "warning" { "square" } else { "circle" }
-        shape_icon(mut b, mshape, "mini-svg")
-        b.close("span")
-        b.open("div", [("class", "mini-alert-body")])
-        b.element("span", [("class", "mini-alert-title")], a.title)
-        b.element("span", [("class", "mini-alert-sub"), ("title", "${a.server_name} · ${a.severity_label} · ${a.priority}")], "${a.server_name} · ${a.severity_label} · ${a.priority}")
-        b.close("div")
-        b.element("span", [("class", "mini-alert-time")], fleet.domain.format_relative(a.since_minutes))
-        b.close("a")
+        let href = build_href(fleet.domain.server_url(a.server_id), [("theme", f.theme.clone()), ("data", data_qparam(f))])
+        mini_alert(mut b, a, href)
     }
     b.close("div")
     b.close("section")

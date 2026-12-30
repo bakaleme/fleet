@@ -84,7 +84,7 @@ priv fn s_bucket(mut b: html.Buffer, label: str, prefix: str, idxs: Vec<u64>, fl
     b.element("span", [("class", "s-group-n"), ("title", "${idxs.len()} ${fleet.domain.plural_word(idxs.len(), "server", "servers")}")], "${idxs.len()}")
     b.close("summary")
     if idxs.len() > 0 {
-        b.open("div", [("class", "s-group-list")])
+        b.open("div", [("class", "s-group-list scroll-region scroll-fade-y")])
         let cap = if idxs.len() < 25 { idxs.len() } else { 25u64 }
         for i in 0..cap {
             let srv = fl.servers[idxs[i]]
@@ -122,7 +122,7 @@ pub fn render_sidebar(
     b.close("a")
     b.element("label", [("for", "nav-toggle"), ("class", "drawer-close"), ("aria-label", "Close navigation")], "×")
 
-    b.open("nav", [("class", "side-nav"), ("aria-label", "Views and servers")])
+    b.open("nav", [("class", "side-nav scroll-region scroll-fade-y"), ("aria-label", "Views and servers")])
     b.open("div", [("class", "nav-main")])
     nav_item(mut b, sticky_href("/overview", f), "grid", "Overview", active_nav == "overview", 0, false, false)
     nav_item(mut b, sticky_href("/servers", f), "server", "Servers", active_nav == "servers", fl.servers.len(), false, true)

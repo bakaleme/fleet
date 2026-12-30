@@ -147,11 +147,8 @@ pub fn status_badge(mut b: html.Buffer, label: str, tone: str) {
 }
 
 priv fn status_cls(tone: str) -> str {
-    if tone == "healthy" || tone == "ok" { "ok" }
-    else if tone == "warning" || tone == "warn" { "warn" }
-    else if tone == "critical" || tone == "crit" { "crit" }
-    else if tone == "info" { "info" }
-    else { "muted" }
+    let t = badge_tone(tone)
+    if t == "neutral" { "muted" } else { t }
 }
 
 /// Solid shape family in currentColor (inherits tone ink from parent class):
@@ -159,7 +156,6 @@ priv fn status_cls(tone: str) -> str {
 /// bold vector question-mark (thick cubic hook + solid dot, never text) = unknown.
 pub fn shape_icon(mut b: html.Buffer, shape: str, cls: str) {
     b.element_with("svg", { t => put_attrs(mut t, [("class", "${cls} shape-${shape}"), ("viewBox", "0 0 16 16"), ("aria-hidden", "true")]) }) { sv =>
-        // note: class set twice above? fix below
         if shape == "square" {
             sv.void_element("rect", [("x", "2.2"), ("y", "2.2"), ("width", "11.6"), ("height", "11.6"), ("rx", "1.6"), ("fill", "currentColor")])
         } else if shape == "triangle" {
@@ -209,6 +205,63 @@ pub fn status_label(mut b: html.Buffer, label: str, tone: str, strong: bool) {
     shape_icon(mut b, shape, "shape-ic")
     b.element("span", [], label)
     b.close("span")
+}
+
+priv fn alert_shape(severity: str) -> str {
+    if severity == "critical" { "triangle" } else if severity == "warning" { "square" } else { "circle" }
+}
+
+/// Full alert card used on `/alerts` and server detail.
+pub fn alert_banner(mut b: html.Buffer, a: fleet.domain.Alert, on_detail: bool) {
+    let tone = badge_tone(a.severity)
+    b.open("article", [("class", "alert-box ${tone}")])
+    shape_icon(mut b, alert_shape(a.severity), "icon")
+    b.open("div", [("class", "alert-main")])
+    b.open("div", [("class", "alert-headline")])
+    pri_stamp_seed(mut b, a.priority, a.id)
+    status_badge(mut b, a.severity_label, a.severity)
+    b.element("span", [("class", "alert-title")], a.title)
+    b.close("div")
+    b.element("p", [("class", "alert-desc")], a.message)
+    b.close("div")
+    b.open("div", [("class", "alert-action")])
+    if on_detail {
+        if a.kind == "service-stopped" {
+            b.open("a", [("class", "btn btn-outline btn-sm"), ("href", "#services")])
+            b.text("Services ↓")
+            b.close("a")
+        } else if a.kind == "disk-space" {
+            b.open("a", [("class", "btn btn-outline btn-sm"), ("href", "#disks")])
+            b.text("Disks ↓")
+            b.close("a")
+        }
+    } else {
+        let open_tip = "Open ${a.server_name}"
+        b.open("a", [("class", "btn btn-outline btn-sm"), ("href", fleet.domain.server_url(a.server_id)), ("title", open_tip.clone()), ("aria-label", open_tip.clone())])
+        b.text("Open server →")
+        b.close("a")
+    }
+    b.close("div")
+    b.close("article")
+}
+
+/// Compact alert row used by Overview Active alerts.
+pub fn mini_alert(mut b: html.Buffer, a: fleet.domain.Alert, href: str) {
+    let tone = badge_tone(a.severity)
+    b.open("a", [("class", "mini-alert ${tone}"), ("href", href.clone()), ("title", a.title.clone())])
+    b.open("span", [("class", "mini-alert-icon"), ("aria-hidden", "true")])
+    shape_icon(mut b, alert_shape(a.severity), "mini-svg")
+    b.close("span")
+    b.open("div", [("class", "mini-alert-body")])
+    b.element("span", [("class", "mini-alert-title")], a.title)
+    let sub_title = "${a.server_name} · ${a.severity_label} · ${a.priority}"
+    b.open("span", [("class", "mini-alert-sub"), ("title", sub_title)])
+    b.element("span", [("class", "mini-alert-server")], a.server_name)
+    b.element("span", [("class", "mini-alert-meta")], "${a.severity_label} · ${a.priority}")
+    b.close("span")
+    b.close("div")
+    b.element("span", [("class", "mini-alert-time")], fleet.domain.format_relative(a.since_minutes))
+    b.close("a")
 }
 
 pub fn tag_pill(mut b: html.Buffer, tag: str, href: str) {
@@ -584,7 +637,7 @@ pub fn select_dd(mut b: html.Buffer, name: str, title: str, all_label: str, opti
     b.close("div")
     b.close("div")
 
-    b.open("div", [("class", "filter-dd-list")])
+    b.open("div", [("class", "filter-dd-list scroll-region")])
     for opt in options {
         b.open("label", [("class", "check-row")])
         if opt.checked {
@@ -694,7 +747,7 @@ pub fn server_dd(mut b: html.Buffer, picker_form_id: str, title: str, all_label:
         }
     }
 
-    b.open("div", [("class", "filter-dd-list")])
+    b.open("div", [("class", "filter-dd-list scroll-region")])
     if shown.len() == 0 {
         b.open("div", [("class", "dd-empty")])
         b.element("div", [], "No servers match \"${fq}\".")

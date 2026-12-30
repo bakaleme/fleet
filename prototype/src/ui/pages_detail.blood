@@ -3,40 +3,6 @@
 /// global Search (clean prompt on empty query, faceted kind tabs).
 namespace fleet.ui
 
-fn alert_banner(mut b: html.Buffer, a: fleet.domain.Alert, on_detail: bool) {
-    let cls = if a.severity == "critical" { "alert-box crit" } else if a.severity == "warning" { "alert-box warn" } else { "alert-box info" }
-    b.open("article", [("class", cls)])
-    let sev_shape = if a.severity == "critical" { "triangle" } else if a.severity == "warning" { "square" } else { "circle" }
-    shape_icon(mut b, sev_shape, "icon")
-    b.open("div", [("class", "alert-main")])
-    b.open("div", [("class", "alert-headline")])
-    pri_stamp_seed(mut b, a.priority, a.id)
-    status_badge(mut b, a.severity_label, a.severity)
-    b.element("span", [("class", "alert-title")], a.title)
-    b.close("div")
-    b.element("p", [("class", "alert-desc")], a.message)
-    b.close("div")
-    b.open("div", [("class", "alert-action")])
-    if on_detail {
-        if a.kind == "service-stopped" {
-            b.open("a", [("class", "btn btn-outline btn-sm"), ("href", "#services")])
-            b.text("Services ↓")
-            b.close("a")
-        } else if a.kind == "disk-space" {
-            b.open("a", [("class", "btn btn-outline btn-sm"), ("href", "#disks")])
-            b.text("Disks ↓")
-            b.close("a")
-        }
-    } else {
-        let open_tip = "Open ${a.server_name}"
-        b.open("a", [("class", "btn btn-outline btn-sm"), ("href", fleet.domain.server_url(a.server_id)), ("title", open_tip.clone()), ("aria-label", open_tip.clone())])
-        b.text("Open server →")
-        b.close("a")
-    }
-    b.close("div")
-    b.close("article")
-}
-
 fn is_tag_error(notice: str) -> bool {
     notice == "tag_too_long" || notice == "tag_empty" || notice == "tag_limit" || notice == "tag_invalid"
 }
@@ -458,7 +424,7 @@ pub fn search_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: f
     b.close("form")
 
     if has_q || f.kind != "" {
-        b.open("div", [("class", "seg search-seg")])
+        b.open("div", [("class", "seg search-seg scroll-region")])
         let kinds: Vec<(str, str, u64)> = [("all", "All", n_all), ("server", "Servers", n_srv), ("service", "Services", n_svc), ("disk", "Disks", n_dsk)]
         for k in kinds {
             let on = f.kind == k.0 || (f.kind == "" && k.0 == "all")

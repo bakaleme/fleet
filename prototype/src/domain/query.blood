@@ -1039,7 +1039,7 @@ priv fn tick_lcg(state: u64) -> u64 {
 
 priv fn nudge_pct(cur: u64, seed: str, lo: u64, hi: u64) -> u64 {
     let st = tick_lcg(tick_seed(seed))
-    let step = (st >> 33) % 5u64
+    let step = 4u64 + ((st >> 33) % 17u64)
     let next = if (st & 1u64) == 0u64 {
         cur + step
     } else {
@@ -1050,8 +1050,8 @@ priv fn nudge_pct(cur: u64, seed: str, lo: u64, hi: u64) -> u64 {
 }
 
 /// Simulate one live refresh tick: nudge reachable server metrics/history and
-/// recompute fleet KPI histories. Deterministic inputs produce stable tests;
-/// each call changes values slightly (live-dashboard feel) until reset.
+/// recompute fleet KPI histories. Each call changes values slightly until reset;
+/// offline servers keep their last-known values and empty history.
 pub fn simulate_live_tick(fl: Fleet) -> Fleet {
     let f = fl.clone()
     for i in 0..f.servers.len() {

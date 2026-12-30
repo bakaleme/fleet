@@ -171,7 +171,7 @@ pub fn notice_message(code: str) -> str {
     else if code == "main_set" { "Main tag updated. Server group updated." }
     else if code == "main_added" { "Main tag added and set as server group." }
     else if code == "main_unchanged" { "That tag is already the main tag." }
-    else if code == "simulated" { "Live sample tick applied. Metrics and charts refreshed." }
+    else if code == "simulated" { "Live data tick applied. Metrics and history refreshed." }
     else if code == "not_found" { "The requested item was not found." }
     else { "" }
 }
@@ -519,7 +519,7 @@ priv fn shell(
         let ret = filter_url(path, f)
         b.open("form", [("method", "post"), ("action", "/simulate"), ("class", "data-switch-form")])
         hidden_input(mut b, "return", ret)
-        b.element("button", [("type", "submit"), ("class", "ds-sim")], "Simulate tick")
+        b.element("button", [("type", "submit"), ("class", "ds-tick"), ("title", "Simulate live sample tick"), ("aria-label", "Simulate live data tick")], "Tick")
         b.close("form")
         b.close("nav")
     }

@@ -115,6 +115,28 @@ priv fn base_page_for(path: str, pages: Vec<SitePage>) -> str {
     "index.html"
 }
 
+/// Directory-style target for clean Pages URLs: `index.html` -> root, `x/index.html` -> `x/`,
+/// query-theme export files stay explicit (e.g. `servers/q1.html`).
+priv fn page_href_target(file_rel: str) -> str {
+    if file_rel == "index.html" { return "" }
+    if file_rel.ends_with("/index.html") { return file_rel[..file_rel.len() - 10].clone() }
+    file_rel.clone()
+}
+
+priv fn page_href_from(cur_file: str, target_file: str) -> str {
+    let pref = rel_prefix(cur_file)
+    let target = page_href_target(target_file)
+    if target.len() == 0 {
+        if pref.len() == 0 { "./" } else { pref }
+    } else {
+        "${pref}${target}"
+    }
+}
+
+priv fn self_action(cur_file: str) -> str {
+    if cur_file.ends_with("index.html") { "./" } else { self_filename(cur_file) }
+}
+
 priv fn map_href(raw: str, cur_file: str, pages: Vec<SitePage>) -> str {
     if raw.starts_with("#") { return raw.clone() }
     if raw.starts_with("http://") || raw.starts_with("https://") { return raw.clone() }
@@ -127,12 +149,11 @@ priv fn map_href(raw: str, cur_file: str, pages: Vec<SitePage>) -> str {
     let frag = if h < raw.len() { raw[h..raw.len()].clone() } else { "" }
     let pi = page_index_of(pages, cu)
     if pi < pages.len() {
-        let rel = "${rel_prefix(cur_file)}${pages[pi].file_rel}"
-        return "${rel}${frag}"
+        return "${page_href_from(cur_file, pages[pi].file_rel)}${frag}"
     }
     let path = path_part(cu)
     let base_rel = base_page_for(path, pages)
-    "${rel_prefix(cur_file)}${base_rel}${frag}"
+    "${page_href_from(cur_file, base_rel)}${frag}"
 }
 
 priv fn rewrite_attr_values(html: str, attr: str, cur_file: str, pages: Vec<SitePage>) -> str {
@@ -208,7 +229,7 @@ priv fn transform_forms(html: str, cur_file: str, pages: Vec<SitePage>) -> str {
         let ib = html[tag_end + 1..close_start].clone()
         if ot.contains("method=\"post\"") {
             let ot_get = ot.replace("method=\"post\"", "method=\"get\"")
-            let ot_final = rewrite_action_in_tag(ot_get, self_filename(cur_file))
+            let ot_final = rewrite_action_in_tag(ot_get, self_action(cur_file))
             let ib_final = ib.replace("type=\"submit\"", "type=\"button\"")
             out.push("${ot_final}>${ib_final}</form>")
         } else {

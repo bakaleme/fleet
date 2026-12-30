@@ -21,6 +21,15 @@ priv fn swatch(mut b: html.Buffer, s: SwatchSpec) {
     b.close("div")
 }
 
+priv fn ds_panel_head(mut b: html.Buffer, title: str, subtitle: str) {
+    b.open("div", [("class", "panel-head")])
+    b.open("div", [("class", "panel-title-group")])
+    b.element("h2", [("class", "panel-title")], title)
+    if subtitle.len() > 0 { b.element("span", [("class", "panel-sub-inline")], subtitle) }
+    b.close("div")
+    b.close("div")
+}
+
 priv fn shape_spec(mut b: html.Buffer, shape: str, title: str, desc: str, color_cls: str) {
     b.open("div", [("class", "ds-shape-item ${color_cls}")])
     b.open("span", [("class", "ds-big-shape")])
@@ -50,12 +59,7 @@ pub fn design_system_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert
 
     // 1. Typography
     b.open("section", [("class", "panel ds-panel")])
-    b.open("div", [("class", "panel-head")])
-    b.open("div", [("class", "panel-title-group")])
-    b.element("h2", [("class", "panel-title")], "Typography & lockup")
-    b.element("span", [("class", "panel-sub-inline")], "Anton for wordmarks · OpenMono Kinky for interface and data")
-    b.close("div")
-    b.close("div")
+    ds_panel_head(mut b, "Typography & lockup", "Anton for wordmarks · OpenMono Kinky for interface and data")
     b.open("div", [("class", "ds-spec-grid")])
     b.open("div", [("class", "ds-spec-cell")])
     b.element("div", [("class", "ds-anton-spec")], "FLEET")
@@ -74,12 +78,7 @@ pub fn design_system_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert
 
     // 2. Color tokens
     b.open("section", [("class", "panel ds-panel")])
-    b.open("div", [("class", "panel-head")])
-    b.open("div", [("class", "panel-title-group")])
-    b.element("h2", [("class", "panel-title")], "Color tokens")
-    b.element("span", [("class", "panel-sub-inline")], "Surface, ink, status and border tokens")
-    b.close("div")
-    b.close("div")
+    ds_panel_head(mut b, "Color tokens", "Surface, ink, status and border tokens")
     b.open("div", [("class", "ds-swatch-grid")])
     swatch(mut b, SwatchSpec { token: "--sidebar", fill_cls: "ds-fill-sidebar", note: "Rail background" })
     swatch(mut b, SwatchSpec { token: "--bg", fill_cls: "ds-fill-bg", note: "Canvas" })
@@ -123,12 +122,7 @@ pub fn design_system_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert
 
     // 3. Shape & status language
     b.open("section", [("class", "panel ds-panel")])
-    b.open("div", [("class", "panel-head")])
-    b.open("div", [("class", "panel-title-group")])
-    b.element("h2", [("class", "panel-title")], "Shape, status & stamps")
-    b.element("span", [("class", "panel-sub-inline")], "Shape and text label, never color alone")
-    b.close("div")
-    b.close("div")
+    ds_panel_head(mut b, "Shape, status & stamps", "Shape and text label, never color alone")
     b.open("div", [("class", "ds-two-col")])
     b.open("div", [("class", "ds-stack")])
     shape_spec(mut b, "circle", "Circle", "OK, online, running, healthy, info", "ds-t-ok")
@@ -168,12 +162,7 @@ pub fn design_system_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert
 
     // 4. Buttons & MiniBars
     b.open("section", [("class", "panel ds-panel")])
-    b.open("div", [("class", "panel-head")])
-    b.open("div", [("class", "panel-title-group")])
-    b.element("h2", [("class", "panel-title")], "Controls & MiniBars")
-    b.element("span", [("class", "panel-sub-inline")], "Demo buttons do not submit")
-    b.close("div")
-    b.close("div")
+    ds_panel_head(mut b, "Controls & MiniBars", "Demo buttons do not submit")
     b.open("div", [("class", "ds-stack-pad")])
     b.open("div", [("class", "ds-row-wrap")])
     b.open("button", [("type", "button"), ("class", "btn btn-primary")])
@@ -210,11 +199,7 @@ pub fn design_system_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert
 
     // 5. Interaction & visual rules
     b.open("section", [("class", "panel ds-panel")])
-    b.open("div", [("class", "panel-head")])
-    b.open("div", [("class", "panel-title-group")])
-    b.element("h2", [("class", "panel-title")], "Interaction and visual rules")
-    b.close("div")
-    b.close("div")
+    ds_panel_head(mut b, "Interaction and visual rules", "")
     b.open("div", [("class", "ds-rules")])
     let rules: Vec<(str, str)> = [
         ("Accent discipline", "Crimson marks brand, critical states and active controls only."),

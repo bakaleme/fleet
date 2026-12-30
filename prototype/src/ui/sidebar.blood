@@ -61,6 +61,25 @@ priv fn is_group_tag(groups: Vec<fleet.domain.GroupCount>, tag: str) -> bool {
     false
 }
 
+priv fn bucket_matches(srv: fleet.domain.Server, mode: str, key: str) -> bool {
+    if mode == "priority" { srv.priority == key }
+    else if mode == "tag" { fleet.domain.has_tag(srv.tags, key) }
+    else { fleet.domain.main_tag(srv) == key }
+}
+
+priv fn bucket_idxs(fl: fleet.domain.Fleet, mode: str, key: str, active_server: str) -> (Vec<u64>, bool) {
+    let idxs: Vec<u64> = []
+    let has_active = false
+    for i in 0..fl.servers.len() {
+        let srv = fl.servers[i]
+        if bucket_matches(srv, mode, key) {
+            idxs.push(i)
+            if srv.id == active_server { has_active = true }
+        }
+    }
+    (idxs, has_active)
+}
+
 priv fn s_bucket(mut b: html.Buffer, label: str, prefix: str, idxs: Vec<u64>, fl: fleet.domain.Fleet, active_server: str, open_default: bool, f: fleet.domain.Filter, more_href: str = "", show_open: bool = false, open_n: u64 = 0) {
     if open_default {
         b.open("details", [("class", "s-group"), ("open", "open")])
@@ -156,15 +175,7 @@ pub fn render_sidebar(
     let auto_opened: u64 = 0
     if f.group == "priority" {
         for p in fleet.domain.PRIORITIES {
-            let idxs: Vec<u64> = []
-            let has_active = false
-            for i in 0..fl.servers.len() {
-                let srv = fl.servers[i]
-                if srv.priority == p {
-                    idxs.push(i)
-                    if srv.id == active_server { has_active = true }
-                }
-            }
+            let (idxs, has_active) = bucket_idxs(fl, "priority", p, active_server)
             let open_n: u64 = 0
             for alert in alerts {
                 if alert.priority == p { open_n += 1 }
@@ -178,15 +189,7 @@ pub fn render_sidebar(
         let groups = fleet.domain.collect_server_groups(fl.servers)
         for tc in fleet.domain.collect_tags(fl.servers) {
             if is_group_tag(groups, tc.tag) { continue }
-            let idxs: Vec<u64> = []
-            let has_active = false
-            for i in 0..fl.servers.len() {
-                let srv = fl.servers[i]
-                if fleet.domain.has_tag(srv.tags, tc.tag) {
-                    idxs.push(i)
-                    if srv.id == active_server { has_active = true }
-                }
-            }
+            let (idxs, has_active) = bucket_idxs(fl, "tag", tc.tag, active_server)
             let open_this = has_active || (active_server.len() == 0 && auto_opened == 0)
             if open_this { auto_opened += 1 }
             let mh = build_href("/servers", [("tag", tc.tag.clone()), ("theme", f.theme.clone()), ("data", data_qparam(f))])
@@ -194,15 +197,7 @@ pub fn render_sidebar(
         }
     } else {
         for gc in fleet.domain.collect_server_groups(fl.servers) {
-            let idxs: Vec<u64> = []
-            let has_active = false
-            for i in 0..fl.servers.len() {
-                let srv = fl.servers[i]
-                if fleet.domain.main_tag(srv) == gc.name {
-                    idxs.push(i)
-                    if srv.id == active_server { has_active = true }
-                }
-            }
+            let (idxs, has_active) = bucket_idxs(fl, "group", gc.name, active_server)
             let open_this = has_active || (active_server.len() == 0 && auto_opened == 0)
             if open_this { auto_opened += 1 }
             let mh = build_href("/servers", [("sgroup", gc.name.clone()), ("theme", f.theme.clone()), ("data", data_qparam(f))])

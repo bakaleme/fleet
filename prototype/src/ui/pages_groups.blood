@@ -134,7 +134,7 @@ pub fn groups_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: f
 
     let group_noun = if total_groups == 1 { "group" } else { "groups" }
     let server_noun = if fl.servers.len() == 1 { "server" } else { "servers" }
-    page_head(mut b, "Server groups", "${total_groups} main-tag ${group_noun} · ${fl.servers.len()} Windows ${server_noun} · first tag is main tag · averages among reachable", "All servers", "/servers")
+    page_head(mut b, "Server groups", "${total_groups} ${group_noun} · ${fl.servers.len()} Windows ${server_noun} · averages among reachable", "All servers", "/servers")
 
     // Posture summary strip (typographic cells, no filler pills)
     b.open("div", [("class", "gs-summary"), ("role", "group"), ("aria-label", "Group posture summary")])
@@ -172,7 +172,7 @@ pub fn groups_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: f
     b.close("div")
 
     if groups.len() == 0 {
-        empty_state(mut b, "No server groups", "Groups appear once servers report a main tag.", keep_url("/servers", f, []), "View servers", "server")
+        empty_state(mut b, "No server groups", "Groups appear once servers have a tag.", keep_url("/servers", f, []), "View servers", "server")
     } else {
         b.open("div", [("class", "gs-grid")])
         for g in groups {

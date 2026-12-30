@@ -196,7 +196,7 @@ priv fn ghm_empty_body(mut b: html.Buffer, all_online: bool) {
         b.element("span", [], "No group has an offline or degraded server.")
     } else {
         b.element("strong", [], "No servers in fleet")
-        b.element("span", [], "Group health appears once servers report a main group tag.")
+        b.element("span", [], "Groups appear once servers have a tag.")
     }
     b.close("div")
 }
@@ -373,7 +373,6 @@ priv fn issue_repeat_block(mut b: html.Buffer, repeats: Vec<fleet.domain.IssueRe
         }
         b.close("div")
     }
-    b.element("div", [("class", "ib-rep-foot")], "Servers with no issue for 7 days drop out of this list.")
     b.close("div")
 }
 
@@ -394,7 +393,7 @@ priv fn fleet_state_breakdown_card(mut b: html.Buffer, stats: fleet.domain.Stats
     b.open("div", [("class", "panel-head")])
     b.open("div", [("class", "panel-title-group")])
     b.element("h2", [("class", "panel-title")], "Fleet issues breakdown")
-    b.element("span", [("class", "panel-sub-inline")], "Non-healthy % of group · track = remaining")
+    b.element("span", [("class", "panel-sub-inline")], "Non-healthy share of each group")
     b.close("div")
     b.close("div")
 
@@ -589,7 +588,7 @@ pub fn overview_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f:
         max_bars: bar_max,
     })
     b.close("div")
-    b.element("p", [("class", "kpi-rail-note")], "Last 60 min window · deltas from first to last sample (counts or percentage points pp) · bars 0-anchored: % tiles on 0–100% scale, count bars on their /N total (Active alerts scaled to window peak) · CPU & memory averaged among reachable servers.")
+    b.element("p", [("class", "kpi-rail-note")], "Last 60 min · first-to-last change · pp = percentage points · bars show history")
 
     // Triage grid: Active alerts beside Fleet issues breakdown, stretching to equal
     // height per row and wrapping to one column on narrow viewports.

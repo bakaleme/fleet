@@ -240,18 +240,18 @@ test "tag add/remove feedback renders once inline inside Tags card" {
         assert location_of(res) == "/servers/srv-sql01?notice=tag_added#tags"
 
         let detail = body_of(get(strip_fragment(location_of(res))))
-        assert std.text.count(detail, "Tag added to server.") == 1
+        assert std.text.count(detail, "Tag added.") == 1
         assert detail.contains("id=\"tag-notice\"")
 
         // Duplicate tag: info-toned notice, no duplicate banner
         let _ = post_form("/tags/add", "server_id=srv-sql01&tag=core&return=%2Fservers%2Fsrv-sql01%23tags")
         let dup = body_of(get("/servers/srv-sql01?notice=tag_duplicate"))
-        assert std.text.count(dup, "That tag is already on this server.") == 1
+        assert std.text.count(dup, "Tag is already on this server.") == 1
 
         // Remove tag works and returns notice once
         let _ = post_form("/tags/remove", "server_id=srv-sql01&tag=FinanceOps&return=%2Fservers%2Fsrv-sql01%23tags")
         let after_rm = body_of(get("/servers/srv-sql01?notice=tag_removed"))
-        assert std.text.count(after_rm, "Tag removed from server.") == 1
+        assert std.text.count(after_rm, "Tag removed.") == 1
     }
 }
 
@@ -550,7 +550,7 @@ test "overview issue bars use group-share scale and group health matrix shows st
         let html = body_of(get("/overview"))
         assert std.text.count(html, "<a class=\"ib-stack-chip ") == 9
         // Share of group scale: Offline 2/10 -> 20%, Degraded 3/10 -> 30%, Paused 1/40 -> 3%, Critical 2/24 -> 8%, Warning 4/24 -> 17%
-        assert html.contains("track = remaining") && !html.contains("max bar =")
+        assert html.contains("Non-healthy share of each group") && !html.contains("track = remaining")
         assert html.contains("ib-stack-seg crit bw-p20") && html.contains("ib-stack-seg warn bw-p30")
         assert html.contains("ib-stack-seg warn bw-p3") && html.contains("ib-stack-seg crit bw-p8") && html.contains("ib-stack-seg warn bw-p17")
         assert html.contains("ib-stack-pct\">30%</strong>") && html.contains("ib-stack-n\">4</span>")
@@ -569,7 +569,7 @@ test "overview issue bars use group-share scale and group health matrix shows st
         assert stack_pos > 0 && strip_pos > stack_pos && rep_pos > strip_pos && charts_pos > rep_pos
         assert html.contains("Top repeat issue servers")
         assert html.contains("Servers with the most issues in the last 7 days")
-        assert html.contains("Servers with no issue for 7 days drop out of this list.")
+        assert !html.contains("ib-rep-foot") && !html.contains("drop out of this list")
 
         // Group health: State Matrix with fixed Offline / Degraded / Online columns,
         // pure-CSS All groups / Issues tabs, and counts matching group summaries.
@@ -721,7 +721,7 @@ test "pin button POST /main-tag/set pins main tag like normal tag workflow with 
         let loc1 = location_of(r1)
         assert loc1.contains("notice=main_set")
         let page1 = body_of(get(loc1))
-        assert std.text.count(page1, "Main tag updated. Server group updated.") == 1
+        assert std.text.count(page1, "Main tag updated.") == 1
 
         let f1 = fleet.store.FleetStore.snapshot()
         let .Some(i1) = fleet.domain.find_server(f1, "srv-dc01") else { assert false; return }

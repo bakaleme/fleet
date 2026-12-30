@@ -102,7 +102,7 @@ priv fn tag_editor_card(mut b: html.Buffer, fl: fleet.domain.Fleet, s: fleet.dom
         b.close("span")
     }
     b.close("div")
-    b.element("p", [("class", "tag-rule-hint")], "Pin a tag to make it the main tag (server group) · add and remove tags as normal")
+    b.element("p", [("class", "tag-rule-hint")], "Pin a tag to set the server group")
 
     let at_limit = s.tags.len() >= fleet.domain.MAX_TAGS
     b.open("form", [("method", "post"), ("action", "/tags/add"), ("class", "tag-add-form")])
@@ -190,7 +190,7 @@ fn not_found_panel(heading: str, detail: str, primary_href: str, primary_label: 
 }
 
 pub fn not_found_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: fleet.domain.Filter, has_custom: bool) -> html.Html {
-    let body = not_found_panel("Page not found", "That address is not part of Fleet. Head back to the overview or search for a server.", "/overview", "Back to overview")
+    let body = not_found_panel("Page not found", "That page does not exist. Return to the overview or search for a server.", "/overview", "Back to overview")
     shell("Page not found — Fleet", "Not found", "/overview", "", "/overview", fl, alerts, f, "", "", has_custom, body)
 }
 
@@ -210,7 +210,7 @@ fn hkv_item(mut b: html.Buffer, key: str, value: str, icon_name: str = "") {
 pub fn server_detail_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, server_id: str, f: fleet.domain.Filter, has_custom: bool) -> html.Html {
     let idx_opt = fleet.domain.find_server(fl, server_id)
     if idx_opt is .None {
-        let detail = "No server with ID \"${server_id}\" is in the current fleet sample. Check the ID or search the fleet."
+        let detail = "No server matches \"${server_id}\". Check the ID or search the fleet."
         let body = not_found_panel("Server not found", detail, "/servers", "Back to servers")
         return shell("Server not found — Fleet", "Servers", "/servers", server_id, "/servers", fl, alerts, f, "servers", "", has_custom, body)
     }
@@ -305,8 +305,8 @@ pub fn server_detail_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert
 
     // 4) Telemetry charts side-by-side full width.
     b.open("div", [("class", "chart-cols")])
-    chart_card(mut b, "CPU utilization", s.cpu, "%", if offline { if s.cpu_history.len() > 0 { "Last known history · server offline" } else { "Unavailable · offline" } } else { "Threshold ${fleet.domain.RESOURCE_CRITICAL}% · sample history" }, "CPU %", "cpu", s.cpu_history, "cpu", offline, "detail-cpu")
-    chart_card(mut b, "Memory usage", s.ram, "%", if offline { if s.ram_history.len() > 0 { "Last known history · server offline" } else { "Unavailable · offline" } } else { "Threshold ${fleet.domain.RESOURCE_CRITICAL}% · sample history" }, "RAM %", "ram", s.ram_history, "ram", offline, "detail-ram")
+    chart_card(mut b, "CPU utilization", s.cpu, "%", if offline { if s.cpu_history.len() > 0 { "Last known history · server offline" } else { "Unavailable · offline" } } else { "Threshold ${fleet.domain.RESOURCE_CRITICAL}% · last 60 min" }, "CPU %", "cpu", s.cpu_history, "cpu", offline, "detail-cpu")
+    chart_card(mut b, "Memory usage", s.ram, "%", if offline { if s.ram_history.len() > 0 { "Last known history · server offline" } else { "Unavailable · offline" } } else { "Threshold ${fleet.domain.RESOURCE_CRITICAL}% · last 60 min" }, "RAM %", "ram", s.ram_history, "ram", offline, "detail-ram")
     b.close("div")
 
     // 5) Full-width services and disks tables.
@@ -327,7 +327,7 @@ pub fn server_detail_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert
     b.open("div", [("class", "panel-head")])
     b.open("div", [("class", "panel-title-group")])
     b.element("h2", [("class", "panel-title")], "Disks")
-    b.element("span", [("class", "panel-sub-inline")], if offline { "Last known values · warn ≥85% crit ≥92%" } else { "${disks.len()} volumes · warn ≥85% crit ≥92%" })
+    b.element("span", [("class", "panel-sub-inline")], if offline { "Last known values · warning ≥85% · critical ≥92%" } else { "${disks.len()} volumes · warning ≥85% · critical ≥92%" })
     b.close("div")
     b.open("a", [("class", "btn btn-outline btn-sm"), ("href", keep_url("/disks", f, [("server", s.id.clone())]))])
     b.text("Filter in Disks →")
@@ -340,16 +340,16 @@ pub fn server_detail_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert
 }
 
 fn alert_sort_subtitle(f: fleet.domain.Filter) -> str {
-    if f.sort == "severity" { "sorted by severity (explicit priority on each banner)" }
+    if f.sort == "severity" { "sorted by severity" }
     else if f.sort == "age" { if f.dir == "desc" { "sorted longest active first" } else { "sorted shortest active first" } }
     else if f.sort == "server" { "sorted by server name" }
-    else { "ranked P1 priority first · severity and priority stay separate" }
+    else { "ranked by priority" }
 }
 
 pub fn alerts_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: fleet.domain.Filter, has_custom: bool) -> html.Html {
     let b = html.Buffer.with_capacity(65536)
     let rows = fleet.domain.query_alerts(fl, alerts, f)
-    page_head(mut b, "Alerts", "${alerts.len()} derived alerts · ${alert_sort_subtitle(f)}", "View servers", "/servers")
+    page_head(mut b, "Alerts", "${alerts.len()} active alerts · ${alert_sort_subtitle(f)}", "View servers", "/servers")
 
     b.open("div", [("class", "browse-layout")])
     filter_form_open(mut b, "/alerts", f)
@@ -384,7 +384,7 @@ pub fn alerts_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: f
     if rows.len() == 0 {
         b.open("section", [("class", "panel")])
         if fleet.domain.has_active_filters(f) {
-            empty_state(mut b, "No alerts match these filters", "Clear filters to see all derived alerts across the fleet.", clear_filters_href("/alerts", f), "Clear filters", "bell")
+            empty_state(mut b, "No alerts match these filters", "Clear filters to see all active alerts.", clear_filters_href("/alerts", f), "Clear filters", "bell")
         } else {
             b.open("div", [("class", "empty-box")])
             icon(mut b, "bell", "icon")
@@ -443,7 +443,7 @@ pub fn search_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: f
     let (n_srv, n_svc, n_dsk) = if has_q { fleet.domain.search_counts(fl, f.q) } else { (0u64, 0u64, 0u64) }
     let n_all = n_srv + n_svc + n_dsk
 
-    page_head(mut b, "Search", "Find Windows servers, services and logical disks across the fleet", "", "")
+    page_head(mut b, "Search", "Servers, services and disks across the fleet", "", "")
 
     b.open("section", [("class", "panel")])
     b.open("div", [("class", "hero-card-body")])
@@ -474,9 +474,6 @@ pub fn search_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: f
     b.close("div")
 
     if !has_q {
-        b.open("div", [("class", "card-head results-bar")])
-        b.element("span", [("class", "muted")], "Start typing or pick an example below")
-        b.close("div")
         b.open("div", [("class", "search-prompt")])
         b.element("h2", [("class", "panel-title")], "Search the fleet")
         b.element("p", [("class", "page-sub")], "Match by server name, role, group, service, tag, IP or drive letter.")

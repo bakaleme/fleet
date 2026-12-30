@@ -157,20 +157,20 @@ pub fn keep_inputs(mut b: html.Buffer, f: fleet.domain.Filter, omit: str) {
 }
 
 pub fn notice_message(code: str) -> str {
-    if code == "saved" { "Priority saved. Alerts and sort order updated." }
-    else if code == "reset" { "Sample data restored to its initial state." }
-    else if code == "tag_added" { "Tag added to server." }
-    else if code == "tag_removed" { "Tag removed from server." }
-    else if code == "tag_duplicate" { "That tag is already on this server." }
-    else if code == "tag_empty" { "Enter a non-empty tag name." }
-    else if code == "tag_limit" { "A server can carry up to 12 tags." }
-    else if code == "tag_too_long" { "Tag is too long (maximum 24 characters)." }
-    else if code == "tag_invalid" { "Tags cannot contain commas or be named all/*." }
-    else if code == "main_set" { "Main tag updated. Server group updated." }
-    else if code == "main_added" { "Main tag added and set as server group." }
-    else if code == "main_unchanged" { "That tag is already the main tag." }
-    else if code == "simulated" { "Live data tick applied. Metrics and history refreshed." }
-    else if code == "not_found" { "The requested item was not found." }
+    if code == "saved" { "Priority saved." }
+    else if code == "reset" { "Sample data restored." }
+    else if code == "tag_added" { "Tag added." }
+    else if code == "tag_removed" { "Tag removed." }
+    else if code == "tag_duplicate" { "Tag is already on this server." }
+    else if code == "tag_empty" { "Enter a tag name." }
+    else if code == "tag_limit" { "Limit is 12 tags per server." }
+    else if code == "tag_too_long" { "Tag is too long (max 24 characters)." }
+    else if code == "tag_invalid" { "Tags cannot contain commas or be named all or *." }
+    else if code == "main_set" { "Main tag updated." }
+    else if code == "main_added" { "Main tag added." }
+    else if code == "main_unchanged" { "Tag is already the main tag." }
+    else if code == "simulated" { "Live data tick applied." }
+    else if code == "not_found" { "Item not found." }
     else { "" }
 }
 
@@ -477,7 +477,7 @@ priv fn shell(
     b.close("main")
 
     b.open("footer", [("class", "colophon")])
-    b.element("span", [], "Fleet · Windows server monitoring · rendered by Blood · zero JavaScript")
+    b.element("span", [], "Fleet · Windows server monitoring")
     b.open("span", [("class", "colophon-links")])
     let ds_href = build_href("/design", [("theme", f.theme.clone())])
     b.open("a", [("href", ds_href)])

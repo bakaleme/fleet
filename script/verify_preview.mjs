@@ -68,7 +68,7 @@ try {
       const repOpenDefault = rep ? rep.open : null;
       const repHead = rep?.querySelector('.panel-title')?.textContent.trim() || '';
       const repSub = rep?.querySelector('.panel-sub-inline')?.textContent.trim() || '';
-      const repFoot = rep?.querySelector('.ib-rep-foot')?.textContent.trim() || '';
+      const repFoot = !!rep?.querySelector('.ib-rep-foot');
       const repRows = document.querySelectorAll('.ib-rep-row').length;
       const repList = document.querySelector('.ib-rep-list');
       const repCols = repList ? getComputedStyle(repList).gridTemplateColumns.split(' ').length : 0;
@@ -78,7 +78,7 @@ try {
         && repRows >= 1 && repRows <= 2 && repCols === 1 && repTitleCount === 1 && !repInnerHead
         && repHead === 'Top repeat issue servers'
         && repSub === 'Servers with the most issues in the last 7 days'
-        && repFoot === 'Servers with no issue for 7 days drop out of this list.';
+        && !repFoot;
       if (gh) gh.open = true;
       const onAttrs = [...document.querySelectorAll('*')].reduce((n, el) =>
         n + [...el.attributes].filter(a => /^on/i.test(a.name)).length, 0);

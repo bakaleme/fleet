@@ -254,7 +254,7 @@ priv fn transform_html(raw: str, cur_file: str, pages: Vec<SitePage>) -> str {
     // and native GitHub footer link in .colophon-links.
     let marker = "<div class=\"topbar-right\">"
     let t5 = t4.replace(marker, "${marker}${gh_icon_button()}")
-    let t6 = t5.replace("Fleet · Windows server monitoring · rendered by Blood · zero JavaScript", "Fleet · static preview · rendered by Blood · zero JavaScript")
+    let t6 = t5.replace("Fleet · Windows server monitoring", "Fleet · Windows server monitoring · static preview")
     t6.replace("<span class=\"colophon-links\">", "<span class=\"colophon-links\"><a href=\"https://github.com/bakaleme/fleet\" rel=\"noopener noreferrer\">GitHub ↗</a>")
 }
 

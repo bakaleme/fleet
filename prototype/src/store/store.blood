@@ -4,7 +4,7 @@
 /// `Sqlite` (first-party `bsqlite` battery) persists `StoreState` and rolling 7-day issue episode
 /// states into a local SQLite database so priority/tag edits survive restarts and repeat-issue
 /// rankings track real observed episodes (deduped across refreshes, reset after 7 idle days).
-/// Never touches `policy/*.toml` or contacts Nagios.
+/// Never touches `config/*.toml` or contacts Nagios.
 namespace fleet.store
 
 @derive(std.Json)

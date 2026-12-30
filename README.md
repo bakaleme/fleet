@@ -24,10 +24,12 @@ cd prototype
 | --- | --- |
 | `prototype/` | Fleet server and UI source package |
 | `config/` | Human-owned example `server-groups.toml` and `priority-tags.toml` for the future Nagios target (read by nothing today) |
+| `planning/` | Future Nagios/TOML target specs (not implemented in `prototype/` yet) |
+| `script/` | Gate, preview and browser verification helpers |
 | `site/` | Local static site build output (gitignored) |
 | `gh-pages` branch | Published static site served by GitHub Pages |
 
 ## Branches and local notes
 
 - `main` status colors are monochrome (white OK, grey degraded, crimson critical). Branch `classic-yellow` keeps yellow warning (`#ebb432`).
-- Agent working rules and design specs (`AGENTS.md`, `DESIGN.md`, `planning/`) are kept local-only via `.gitignore`; `README.md` is the only tracked Markdown file. Future Nagios/TOML target specs live locally in `planning/` and are not implemented yet.
+- Agent working rules and design specs are tracked in the repo: [AGENTS.md](AGENTS.md), [DESIGN.md](DESIGN.md), [planning/](planning/), and [prototype/AGENTS.md](prototype/AGENTS.md). Future Nagios/TOML target specs live in `planning/` and are not implemented yet.

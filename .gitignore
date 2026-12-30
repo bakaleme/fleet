@@ -1,17 +1,20 @@
 # Build artifacts and caches
 .blood/
-prototype/.blood/
 /fleet
 prototype/fleet
+*.o
+*.exe
 
 # Local runtime state and operator overrides (never commit)
-data/
+/data/
+/prototype/data/
 local-overrides.toml
 *.db*
 *.bak
 
 # Secrets
 .env
+.env.*
 *.pem
 *.key
 
@@ -24,10 +27,3 @@ Thumbs.db
 
 # Local static site build output (published to gh-pages branch root via build-site.sh --publish)
 /site/
-
-# Agent/planning markdown stays local; root README.md is tracked on GitHub
-*.md
-!/README.md
-
-# Local reusable agent scripts (not tracked)
-/script/

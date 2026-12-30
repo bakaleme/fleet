@@ -13,11 +13,6 @@ fn dd_clear_url(path: str, f: fleet.domain.Filter, field: str) -> str {
     filter_url(path, g)
 }
 
-fn dd_all_url(path: str, f: fleet.domain.Filter, field: str) -> str {
-    // "All" = clear explicit selection ("" = pass all) — keeps URL compact.
-    dd_clear_url(path, f, field)
-}
-
 priv fn filter_form_open(mut b: html.Buffer, action_path: str, f: fleet.domain.Filter, picker_form_id: str = "", cols_cls: str = "f-cols-3") {
     b.open("aside", [("class", "filter-rail"), ("aria-label", "Filters")])
     if picker_form_id.len() > 0 {
@@ -418,7 +413,7 @@ pub fn servers_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: 
     checkbox_group(mut b, "status", "Status", fleet.domain.server_status_facets(fl, f))
     checkbox_group(mut b, "priority", "Priority", fleet.domain.server_priority_facets(fl, f))
     let sg_opts = fleet.domain.server_group_select_facets(fl, f)
-    select_dd(mut b, "sgroup", "Server group", "All groups", sg_opts, dd_clear_url("/servers", f, "sgroup"), dd_all_url("/servers", f, "sgroup"))
+    select_dd(mut b, "sgroup", "Server group", "All groups", sg_opts, dd_clear_url("/servers", f, "sgroup"), dd_clear_url("/servers", f, "sgroup"))
     filter_form_close(mut b)
 
     let (cur_p, tp, start_i, end_i) = fleet.domain.page_window(rows.len(), f.page)
@@ -448,11 +443,11 @@ pub fn services_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f:
     checkbox_group(mut b, "status", "Service state", fleet.domain.service_status_facets(fl, f))
     checkbox_group(mut b, "priority", "Priority", fleet.domain.service_priority_facets(fl, f))
     let sg_opts = fleet.domain.service_group_facets(fl, f)
-    select_dd(mut b, "sgroup", "Server group", "All groups", sg_opts, dd_clear_url("/services", f, "sgroup"), dd_all_url("/services", f, "sgroup"))
+    select_dd(mut b, "sgroup", "Server group", "All groups", sg_opts, dd_clear_url("/services", f, "sgroup"), dd_clear_url("/services", f, "sgroup"))
     let sv_opts = fleet.domain.service_server_select_facets(fl, f)
     let fq_open = f.fq.trim().len() > 0 || f.open_dd == "server"
     let fq_only_clear = filter_url("/services", f)
-    server_dd(mut b, "fq-form-server", "Server", "All servers", f.fq, fq_open, sv_opts, dd_clear_url("/services", f, "server"), dd_all_url("/services", f, "server"), fq_only_clear)
+    server_dd(mut b, "fq-form-server", "Server", "All servers", f.fq, fq_open, sv_opts, dd_clear_url("/services", f, "server"), dd_clear_url("/services", f, "server"), fq_only_clear)
     filter_form_close(mut b)
 
     let (cur_p, tp, start_i, end_i) = fleet.domain.page_window(rows.len(), f.page)
@@ -482,11 +477,11 @@ pub fn disks_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f: fl
     checkbox_group(mut b, "level", "Disk level", fleet.domain.disk_level_facets(fl, f))
     checkbox_group(mut b, "priority", "Priority", fleet.domain.disk_priority_facets(fl, f))
     let dg_opts = fleet.domain.disk_group_facets(fl, f)
-    select_dd(mut b, "sgroup", "Server group", "All groups", dg_opts, dd_clear_url("/disks", f, "sgroup"), dd_all_url("/disks", f, "sgroup"))
+    select_dd(mut b, "sgroup", "Server group", "All groups", dg_opts, dd_clear_url("/disks", f, "sgroup"), dd_clear_url("/disks", f, "sgroup"))
     let dv_opts = fleet.domain.disk_server_select_facets(fl, f)
     let fq_open = f.fq.trim().len() > 0 || f.open_dd == "server"
     let fq_only_clear = filter_url("/disks", f)
-    server_dd(mut b, "fq-form-server", "Server", "All servers", f.fq, fq_open, dv_opts, dd_clear_url("/disks", f, "server"), dd_all_url("/disks", f, "server"), fq_only_clear)
+    server_dd(mut b, "fq-form-server", "Server", "All servers", f.fq, fq_open, dv_opts, dd_clear_url("/disks", f, "server"), dd_clear_url("/disks", f, "server"), fq_only_clear)
     filter_form_close(mut b)
 
     let (cur_p, tp, start_i, end_i) = fleet.domain.page_window(rows.len(), f.page)

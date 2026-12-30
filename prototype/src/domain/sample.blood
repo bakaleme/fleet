@@ -3,19 +3,6 @@
 /// data easy to edit without touching domain rules or views.
 namespace fleet.domain
 
-priv fn hist_seed(text: str) -> u64 {
-    let h: u64 = 14695981039346656037u64
-    for i in 0..text.len() {
-        h ^= text.byte(i).to_u64()
-        h = h.wrapping_mul(1099511628211u64)
-    }
-    h
-}
-
-priv fn lcg_next(state: u64) -> u64 {
-    state.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
-}
-
 priv fn clamp_pct(v: u64) -> u64 {
     if v > 100u64 { 100u64 } else { v }
 }
@@ -23,7 +10,7 @@ priv fn clamp_pct(v: u64) -> u64 {
 /// Deterministic pseudo-random 12-point history ending at `target`.
 /// Values drift around target (relevant) with small steps, clamped 0..100.
 pub fn gen_history(seed: str, target: u64) -> Vec<u64> {
-    let st = hist_seed(seed)
+    let st = seed_hash(seed)
     let out: Vec<u64> = []
     let cur = if target > 10 { target - 8 + ((st >> 33) % 7u64) } else { target + ((st >> 33) % 4u64) }
     let cur = clamp_pct(cur)

@@ -37,8 +37,8 @@ test "generated theme CSS on disk matches ui.tokens generator byte-for-byte" {
             assert expected.contains("color-scheme:")
             assert !expected.contains("<script")
         // Single-source-of-truth: no duplicate custom-property declarations overriding ThemeSpec
-        assert count_occ(expected, "  --bg:") == 1 && count_occ(expected, "  --card:") == 1
-        assert count_occ(expected, "  --fg:") == 1 && count_occ(expected, "  --crimson:") == 1
+        assert std.text.count(expected, "  --bg:") == 1 && std.text.count(expected, "  --card:") == 1
+        assert std.text.count(expected, "  --fg:") == 1 && std.text.count(expected, "  --crimson:") == 1
         let spec = theme_spec(id)
         // Focus indicator meets AA large; quiet text meets AA on the base surface
         assert ui.tokens.meets_aa_large(spec.focus, spec.tone_rgb(ui.tokens.Tone.Base))
@@ -58,20 +58,6 @@ test "theme query normalization is allowlist-only and XSS-safe" {
     assert theme_scheme("crimson-light") == "light"
     assert theme_scheme("") == "dark"
     assert theme_meta_color("crimson-light").starts_with("#")
-}
-
-priv fn count_occ(text: str, needle: str) -> u64 {
-    let n: u64 = 0
-    if needle.len() == 0 { return 0 }
-    let pos: u64 = 0
-    while pos < text.len() {
-        let tail = text[pos..text.len()]
-        let off = tail.find(needle) ?? tail.len()
-        if off == tail.len() { break }
-        n += 1
-        pos = pos + off + needle.len()
-    }
-    n
 }
 
 test "default crimson-dark ThemeSpec and CSS share exact Blood Ground tokens with zero yellow leftovers" {

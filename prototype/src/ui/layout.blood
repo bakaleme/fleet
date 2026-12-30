@@ -69,6 +69,8 @@ pub fn parse_filter(query: str) -> fleet.domain.Filter {
     let pairs = http.Form.parse(query)
     let dir_raw = qget(pairs, "dir")
     let group_raw = qget(pairs, "group")
+    let page_raw = std.num.parse_u64(qget(pairs, "page")) ?? 1u64
+    let page_n = if page_raw < 1 { 1u64 } else { page_raw }
     fleet.domain.Filter {
         q: qget(pairs, "q"),
         status: join_repeated(pairs, "status"),
@@ -85,7 +87,7 @@ pub fn parse_filter(query: str) -> fleet.domain.Filter {
         fq: qget(pairs, "fq"),
         open_dd: qget(pairs, "open_dd"),
         theme: normalize_theme(qget(pairs, "theme")),
-        page: if (std.num.parse_u64(qget(pairs, "page")) ?? 1u64) < 1 { 1u64 } else { std.num.parse_u64(qget(pairs, "page")) ?? 1u64 },
+        page: page_n,
         dsort: qget(pairs, "dsort"),
         ddir: if qget(pairs, "ddir") == "desc" { "desc" } else { "asc" },
     }
@@ -93,7 +95,7 @@ pub fn parse_filter(query: str) -> fleet.domain.Filter {
 
 /// Appends non-empty query pairs to a local URL via `html.Url.with_query` (RFC 3986 percent encoding,
 /// inserts before any `#fragment`, preserves existing query params).
-pub fn with_query(path: str, pairs: Vec<(str, str)>) -> str {
+pub fn build_href(path: str, pairs: Vec<(str, str)>) -> str {
     let kept: Vec<(str, str)> = []
     for pair in pairs {
         if pair.1.len() > 0 { kept.push((pair.0.clone(), pair.1.clone())) }
@@ -103,15 +105,11 @@ pub fn with_query(path: str, pairs: Vec<(str, str)>) -> str {
     u.with_query(kept).into_str()
 }
 
-pub fn build_href(path: str, pairs: Vec<(str, str)>) -> str {
-    with_query(path, pairs)
-}
-
 /// Appends theme/data and extra query params to a URL while preserving any #fragment at the end.
 pub fn keep_url(path: str, f: fleet.domain.Filter, extra: Vec<(str, str)>) -> str {
     let all_pairs: Vec<(str, str)> = [("theme", f.theme.clone()), ("data", data_qparam(f))]
     for e in extra { all_pairs.push((e.0.clone(), e.1.clone())) }
-    with_query(path, all_pairs)
+    build_href(path, all_pairs)
 }
 
 pub fn filter_url(path: str, f: fleet.domain.Filter) -> str {

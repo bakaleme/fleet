@@ -17,10 +17,7 @@ priv struct SitePage {
 }
 
 priv fn find_from(s: str, needle: str, from: u64) -> u64 {
-    if from >= s.len() { return s.len() }
-    let tail = s[from..s.len()]
-    let off = tail.find(needle) ?? tail.len()
-    if off == tail.len() { s.len() } else { from + off }
+    std.text.find_from(s, needle, from) ?? s.len()
 }
 
 priv fn canonical_url(raw: str) -> str {

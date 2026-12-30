@@ -1,0 +1,17 @@
+/// Deterministic seed hashing and LCG steps shared by sample histories and dev ticks.
+namespace fleet.domain
+
+/// FNV-1a 64-bit hash of `text` for stable deterministic seeds.
+pub fn seed_hash(text: str) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    for i in 0..text.len() {
+        h ^= text.byte(i).to_u64()
+        h = h.wrapping_mul(1099511628211u64)
+    }
+    h
+}
+
+/// One step of the 64-bit LCG used by deterministic sample/simulation walks.
+pub fn lcg_next(state: u64) -> u64 {
+    state.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+}

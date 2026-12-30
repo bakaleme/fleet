@@ -21,34 +21,12 @@ fn location_of(res: http.TestRes) -> str {
 }
 
 fn find_from(s: str, needle: str, from: u64) -> u64 {
-    let tail: view str = s[from..s.len()]
-    let off = tail.find(needle) ?? tail.len()
-    if off == tail.len() { s.len() } else { from + off }
+    std.text.find_from(s, needle, from) ?? s.len()
 }
 
 fn strip_fragment(url: str) -> str {
     let h = url.find("#") ?? url.len()
     url[..h].clone()
-}
-
-fn count_sub(hay: str, needle: str) -> u64 {
-    if needle.len() == 0 { return 0 }
-    let count: u64 = 0
-    let nlen = needle.len()
-    let i: u64 = 0
-    while i + nlen <= hay.len() {
-        let matches = true
-        for j in 0..nlen {
-            if hay.byte(i + j) != needle.byte(j) { matches = false }
-        }
-        if matches {
-            count += 1
-            i += nlen
-        } else {
-            i += 1
-        }
-    }
-    count
 }
 
 fn server_priority(fl: fleet.domain.Fleet, id: str) -> str {
@@ -139,7 +117,7 @@ test "only main Filters block collapses and inner filter groups are static" {
         let rail = html[start..end]
         assert rail.contains("class=\"filter-collapse\"") && !rail.contains("class=\"filter-collapse\" open")
         assert !rail.contains("class=\"f-section\"")
-        assert count_sub(rail, "class=\"f-group\"") == 2
+        assert std.text.count(rail, "class=\"f-group\"") == 2
     }
 }
 
@@ -178,7 +156,7 @@ test "Server checklist dropdown supports type-and-check flow via GET forms" {
         let i_apply = find_from(typed, "class=\"dd-apply-row\"", i_input)
         assert i_apply > i_input && i_apply < i0 // Apply selection sits above list
         let list_html = typed[i0..i1]
-        assert count_sub(list_html, "type=\"checkbox\" name=\"server\"") == 1
+        assert std.text.count(list_html, "type=\"checkbox\" name=\"server\"") == 1
         assert list_html.contains("name=\"server\" value=\"srv-sql01\"")
         assert !list_html.contains("form=")
         // Selected srv-dc01 outside fq="sql" shown checkboxes is kept via hidden keeper in main form
@@ -221,7 +199,7 @@ test "priority POST redirects 303 with clean notice and fragment after query" {
         let res = post_form("/priorities/set", body)
         assert res.status == 303u16
         let loc = location_of(res)
-        assert count_sub(loc, "notice=") == 1
+        assert std.text.count(loc, "notice=") == 1
         assert loc.ends_with("#top")
         assert loc.contains("?status=warning&notice=saved#top")
 
@@ -262,18 +240,18 @@ test "tag add/remove feedback renders once inline inside Tags card" {
         assert location_of(res) == "/servers/srv-sql01?notice=tag_added#tags"
 
         let detail = body_of(get(strip_fragment(location_of(res))))
-        assert count_sub(detail, "Tag added to server.") == 1
+        assert std.text.count(detail, "Tag added to server.") == 1
         assert detail.contains("id=\"tag-notice\"")
 
         // Duplicate tag: info-toned notice, no duplicate banner
         let _ = post_form("/tags/add", "server_id=srv-sql01&tag=core&return=%2Fservers%2Fsrv-sql01%23tags")
         let dup = body_of(get("/servers/srv-sql01?notice=tag_duplicate"))
-        assert count_sub(dup, "That tag is already on this server.") == 1
+        assert std.text.count(dup, "That tag is already on this server.") == 1
 
         // Remove tag works and returns notice once
         let _ = post_form("/tags/remove", "server_id=srv-sql01&tag=FinanceOps&return=%2Fservers%2Fsrv-sql01%23tags")
         let after_rm = body_of(get("/servers/srv-sql01?notice=tag_removed"))
-        assert count_sub(after_rm, "Tag removed from server.") == 1
+        assert std.text.count(after_rm, "Tag removed from server.") == 1
     }
 }
 
@@ -350,7 +328,7 @@ test "offline server detail presents honest stale and unreachable labels" {
 test "alerts page renders all 10 unframed alert boxes and valid severity facets" {
     provide { std.sys.Host, fleet.store.FleetStore.InMemory, fleet.web.FleetApp } {
         let html = body_of(get("/alerts"))
-        assert count_sub(html, "class=\"alert-box ") == 10
+        assert std.text.count(html, "class=\"alert-box ") == 10
         assert html.contains("Priority P1")
         assert !html.contains("P1 · Critical priority")
         assert html.contains("Open server →")
@@ -362,7 +340,7 @@ test "alerts page renders all 10 unframed alert boxes and valid severity facets"
 test "search empty prompt avoids 74-row dump and kind scope empty keeps query" {
     provide { std.sys.Host, fleet.store.FleetStore.InMemory, fleet.web.FleetApp } {
         let empty = body_of(get("/search"))
-        assert count_sub(empty, "class=\"search-result-row\"") == 0
+        assert std.text.count(empty, "class=\"search-result-row\"") == 0
         assert empty.contains("Search the fleet")
         assert empty.contains("href=\"/search?q=SQL\"")
 
@@ -371,7 +349,7 @@ test "search empty prompt avoids 74-row dump and kind scope empty keeps query" {
         assert scoped.contains("href=\"/search?q=MSSQLSERVER\"")
 
         let all = body_of(get("/search?q=sql"))
-        assert count_sub(all, "class=\"search-result-row\"") >= 1
+        assert std.text.count(all, "class=\"search-result-row\"") >= 1
         assert all.contains("seg-count")
     }
 }
@@ -505,9 +483,9 @@ test "overview KPI rail renders 8 crimson MiniBars tiles with clear trend semant
     provide { std.sys.Host, fleet.store.FleetStore.InMemory, fleet.web.FleetApp } {
         let html = body_of(get("/overview"))
         assert html.contains("class=\"kpi-rail\"")
-        assert count_sub(html, "<a class=\"kpi-tile\"") == 8
-        assert count_sub(html, "class=\"kpi-bars\"") == 8
-        assert count_sub(html, "avg among 8 reachable") >= 2
+        assert std.text.count(html, "<a class=\"kpi-tile\"") == 8
+        assert std.text.count(html, "class=\"kpi-bars\"") == 8
+        assert std.text.count(html, "avg among 8 reachable") >= 2
         assert html.contains("class=\"pp-unit\"")
         assert html.contains("class=\"kpi-rail-note\"")
         assert html.contains("preserveAspectRatio=\"none\"")
@@ -523,8 +501,8 @@ test "overview empty fleet uses em dash for undefined ratios and zero-capacity s
     let fl = fleet.domain.dev_fleet("empty")
     let html = fleet.ui.overview_page(fl, [], fleet.domain.Filter {}, false).into_str()
     assert html.contains("class=\"kpi-rail\"")
-    assert count_sub(html, "class=\"kpi-tile\"") == 8
-    assert count_sub(html, "class=\"kpi-val is-stale\"") == 7
+    assert std.text.count(html, "class=\"kpi-tile\"") == 8
+    assert std.text.count(html, "class=\"kpi-val is-stale\"") == 7
     assert !html.contains("class=\"denom\">/ 0<")
     assert !html.contains("0 GB of 0 GB")
     assert !html.contains("avg among 0 reachable")
@@ -562,7 +540,7 @@ test "overview drops filler cards and shared-scale issue bars link counts accura
         for chk in checks {
             assert html.contains("href=\"${chk.0}\"")
             let target = body_of(get(chk.0))
-            assert count_sub(target, "<tr class=\"row-hover") == chk.1
+            assert std.text.count(target, "<tr class=\"row-hover") == chk.1
         }
     }
 }
@@ -570,7 +548,7 @@ test "overview drops filler cards and shared-scale issue bars link counts accura
 test "overview issue bars use group-share scale and group health matrix shows state blocks" {
     provide { std.sys.Host, fleet.store.FleetStore.InMemory, fleet.web.FleetApp } {
         let html = body_of(get("/overview"))
-        assert count_sub(html, "<a class=\"ib-stack-chip ") == 9
+        assert std.text.count(html, "<a class=\"ib-stack-chip ") == 9
         // Share of group scale: Offline 2/10 -> 20%, Degraded 3/10 -> 30%, Paused 1/40 -> 3%, Critical 2/24 -> 8%, Warning 4/24 -> 17%
         assert html.contains("track = remaining") && !html.contains("max bar =")
         assert html.contains("ib-stack-seg crit bw-p20") && html.contains("ib-stack-seg warn bw-p30")
@@ -604,7 +582,7 @@ test "overview issue bars use group-share scale and group health matrix shows st
         assert html.contains("id=\"ghm-tab-iss\" checked=\"checked\"")
         assert !html.contains("id=\"ghm-tab-all\" checked")
         // All-groups pane renders all 8 rows; Issues pane renders only the 4 groups with issues
-        assert count_sub(html, "class=\"ghm-row\"") == 12 && count_sub(html, "class=\"ghm-pane\"") == 2
+        assert std.text.count(html, "class=\"ghm-row\"") == 12 && std.text.count(html, "class=\"ghm-pane\"") == 2
         // Non-zero states are drill links, zero states stay plain text
         assert gh_html.contains("class=\"ghm-blk is-crit\"")
         assert gh_html.contains("class=\"ghm-blk is-warn\"")
@@ -668,7 +646,7 @@ test "groups page renders infographic cards, averages and exact filter links" {
         let html = body_of(get("/groups"))
         assert html.contains("<h1>Server groups</h1>")
         assert html.contains("gs-summary") && html.contains("gs-grid")
-        assert count_sub(html, "<article class=\"panel gs-card\"") == 8
+        assert std.text.count(html, "<article class=\"panel gs-card\"") == 8
         assert html.contains("avg among") && !html.contains("mini-cat-bars")
 
         // Sidebar Groups nav and Overview Group health link point to /groups
@@ -685,12 +663,12 @@ test "groups page renders infographic cards, averages and exact filter links" {
             let base_u = fleet.ui.build_href("/servers", [("sgroup", g.name.clone())])
             assert html.contains("href=\"${base_u.replace("&", "&amp;")}\"")
             let all_page = body_of(get(base_u))
-            assert count_sub(all_page, "<tr class=\"row-hover") == g.total
+            assert std.text.count(all_page, "<tr class=\"row-hover") == g.total
             if g.offline > 0 {
                 let off_u = fleet.ui.build_href("/servers", [("sgroup", g.name.clone()), ("status", "offline")])
                 assert html.contains("href=\"${off_u.replace("&", "&amp;")}\"")
                 let off_page = body_of(get(off_u))
-                assert count_sub(off_page, "<tr class=\"row-hover") == g.offline
+                assert std.text.count(off_page, "<tr class=\"row-hover") == g.offline
             }
         }
 
@@ -731,10 +709,10 @@ test "pin button POST /main-tag/set pins main tag like normal tag workflow with 
         let detail = body_of(get("/servers/srv-dc01"))
         // Main chip has pinned pin icon, other chips have pin buttons, one normal Add tag form
         assert detail.contains("tag-pin is-pinned")
-        assert count_sub(detail, "<button type=\"submit\" class=\"tag-pin\"") == 2
-        assert count_sub(detail, "class=\"tag-add-form\"") == 1
-        assert count_sub(detail, "placeholder=\"Add tag…\"") == 1
-        assert count_sub(detail, "action=\"/main-tag/set\"") == 2
+        assert std.text.count(detail, "<button type=\"submit\" class=\"tag-pin\"") == 2
+        assert std.text.count(detail, "class=\"tag-add-form\"") == 1
+        assert std.text.count(detail, "placeholder=\"Add tag…\"") == 1
+        assert std.text.count(detail, "action=\"/main-tag/set\"") == 2
         assert !detail.contains("tag-main-form")
 
         // Pin existing tag Core via POST -> 303 redirect, inline notice rendered once in Tags card
@@ -743,7 +721,7 @@ test "pin button POST /main-tag/set pins main tag like normal tag workflow with 
         let loc1 = location_of(r1)
         assert loc1.contains("notice=main_set")
         let page1 = body_of(get(loc1))
-        assert count_sub(page1, "Main tag updated. Server group updated.") == 1
+        assert std.text.count(page1, "Main tag updated. Server group updated.") == 1
 
         let f1 = fleet.store.FleetStore.snapshot()
         let .Some(i1) = fleet.domain.find_server(f1, "srv-dc01") else { assert false; return }
@@ -756,7 +734,7 @@ test "pin button POST /main-tag/set pins main tag like normal tag workflow with 
         // Service-level create of new main tag also works
         let c_code = fleet.store.FleetStore.set_main_tag("srv-dc01", "Finance")
         assert c_code == "main_added"
-        assert count_sub(body_of(get("/servers?sgroup=Finance")), "<tr class=\"row-hover") == 1
+        assert std.text.count(body_of(get("/servers?sgroup=Finance")), "<tr class=\"row-hover") == 1
         assert body_of(get("/groups")).contains("sgroup=Finance")
     }
 }
@@ -769,7 +747,7 @@ test "design system page renders live specimens and class swatches with zero inl
         assert html.contains("ds-big-shape")
         let ds_s0 = html.find("class=\"ds-sources\"") ?? 0
         let ds_s1 = find_from(html, "</p>", ds_s0)
-        assert count_sub(html[ds_s0..ds_s1].clone(), "<a ") == 1
+        assert std.text.count(html[ds_s0..ds_s1].clone(), "<a ") == 1
         // Swatches styled via classes only: strict CSP style-src self compliance
         assert !html.contains(" style=") && !html.contains("<style")
         // Linked from sidebar footer and page colophon on other pages
@@ -892,7 +870,7 @@ test "skip-to-pagination only renders when pager target exists" {
     assert many_fl.servers.len() > fleet.domain.PAGE_SIZE
     let mp = fleet.domain.Filter { data_mode: "many", page: 1 }
     let many_srv = fleet.ui.servers_page(many_fl, [], mp, false).into_str()
-    assert many_srv.contains("href=\"#pagination\"") && count_sub(many_srv, "id=\"pagination\"") == 1
+    assert many_srv.contains("href=\"#pagination\"") && std.text.count(many_srv, "id=\"pagination\"") == 1
 
     let one_pg = fleet.ui.servers_page(fleet.domain.sample_fleet(), [], fleet.domain.Filter { page: 1 }, false).into_str()
     assert !one_pg.contains("href=\"#pagination\"") && !one_pg.contains("id=\"pagination\"")

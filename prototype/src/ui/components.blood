@@ -414,6 +414,7 @@ pub struct SparkSpec {
     pub values: Vec<u64> = []
     pub max_val: u64 = 0
     pub tip: str = ""
+    pub max_bars: u64 = 28
 }
 
 priv fn mbar_dec1(t: u64) -> str {
@@ -429,7 +430,8 @@ priv fn mbar_dec1(t: u64) -> str {
 pub fn mini_bars(mut b: html.Buffer, spec: SparkSpec) {
     let values = spec.values.view_of()
     if values.len() < 2 { return }
-    let start = if values.len() > 28 { values.len() - 28 } else { 0u64 }
+    let cap = if spec.max_bars > 0 { spec.max_bars } else { 28u64 }
+    let start = if values.len() > cap { values.len() - cap } else { 0u64 }
     let n = values.len() - start
     let max_v: u64 = if spec.max_val > 0 {
         spec.max_val

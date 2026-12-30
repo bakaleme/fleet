@@ -21,18 +21,45 @@ pub fn fixture_series(target: u64, spread: u64, seed: u64, cap: u64) -> Vec<u64>
     out
 }
 
+/// Shared 12-sample wave ending on target (used by large fleet fixtures so trend bars stay legible).
+priv fn fixture_wave(target: u64, amp: u64, cap: u64) -> Vec<u64> {
+    let pattern: [i64; 12] = [0, 2, 4, 6, 8, 9, 7, 4, 0, -5, -7, 0]
+    let out: Vec<u64> = []
+    for k in 0..12 {
+        let delta = (amp.to_i64() * pattern[k]) / 10
+        let v = target.to_i64() + delta
+        let c = if v < 0 { 0u64 } else if cap > 0 && v > cap.to_i64() { cap } else { v.to_u64() }
+        out.push(c)
+    }
+    out
+}
+
 /// Populate fleet-level KPI history buffers consistent with this fixture's own snapshot stats.
 pub fn with_fixture_histories(fl: Fleet, seed: u64) -> Fleet {
     let alerts = build_alerts(fl)
     let st = compute_stats(fl, alerts)
     let f = fl.clone()
-    let sp_big = if st.services_total > 100 { 18u64 } else { 3u64 }
-    f.reach_history = fixture_series(st.servers_reachable, if st.servers_reachable > 30 { 5u64 } else { 1u64 }, seed, 0)
-    f.alert_history = fixture_series(st.alerts_total, 4, seed + 1, 0)
-    f.service_history = fixture_series(st.services_running, sp_big, seed + 2, 0)
-    f.disk_low_history = fixture_series(st.disks_low, 3, seed + 3, 0)
-    f.storage_history = fixture_series(st.disks_used_pct, 3, seed + 4, 100)
-    f.p1_history = fixture_series(st.p1, 2, seed + 5, 0)
+    if st.servers_total >= 100 {
+        let ra = if st.servers_reachable > 0 { st.servers_reachable / 8 } else { 0u64 }
+        let aa = if st.alerts_total > 0 { st.alerts_total / 6 } else { 0u64 }
+        let sa = if st.services_running > 0 { st.services_running / 6 } else { 0u64 }
+        let da = if st.disks_low > 0 { st.disks_low / 3 } else { 0u64 }
+        let pa = if st.p1 > 0 { st.p1 / 4 } else { 0u64 }
+        f.reach_history = fixture_wave(st.servers_reachable, ra, st.servers_total)
+        f.alert_history = fixture_wave(st.alerts_total, aa, 0)
+        f.service_history = fixture_wave(st.services_running, sa, st.services_total)
+        f.disk_low_history = fixture_wave(st.disks_low, da, st.disks_total)
+        f.storage_history = fixture_wave(st.disks_used_pct, 8, 100)
+        f.p1_history = fixture_wave(st.p1, pa, st.alerts_total)
+    } else {
+        let sp_big = if st.services_total > 100 { st.services_running / 8 } else { 3u64 }
+        f.reach_history = fixture_series(st.servers_reachable, if st.servers_reachable > 30 { 5u64 } else { 1u64 }, seed, 0)
+        f.alert_history = fixture_series(st.alerts_total, 4, seed + 1, 0)
+        f.service_history = fixture_series(st.services_running, sp_big, seed + 2, 0)
+        f.disk_low_history = fixture_series(st.disks_low, 3, seed + 3, 0)
+        f.storage_history = fixture_series(st.disks_used_pct, 3, seed + 4, 100)
+        f.p1_history = fixture_series(st.p1, 2, seed + 5, 0)
+    }
     f
 }
 
@@ -300,6 +327,19 @@ priv fn make_disk(t: Disk, server_id: str, si: u64, k: u64) -> Disk {
     d
 }
 
+/// Add a shared fleet-wide recent trend around each server's current value (last sample unchanged).
+priv fn apply_wave(values: Vec<u64>, wave: [i64; 12]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let n = if values.len() > 12 { 12u64 } else { values.len() }
+    let start = values.len() - n
+    for k in 0..n {
+        let v = values[start + k].to_i64() + wave[12 - n + k]
+        let c = if v < 0 { 0u64 } else if v > 100 { 100u64 } else { v.to_u64() }
+        out.push(c)
+    }
+    out
+}
+
 /// 1,000-server scale fixture: 4,000 services, 3,000 disks — proves pagination/DOM limits.
 priv fn many_fleet() -> Fleet {
     let base = sample_fleet()
@@ -322,8 +362,10 @@ priv fn many_fleet() -> Fleet {
         s.last_check_minutes = 1 + (i % 3)
         s.cpu = 28 + ((i * 13) % 62)
         s.ram = 35 + ((i * 7) % 55)
-        s.cpu_history = fixture_series(s.cpu, 5, i + 11, 100)
-        s.ram_history = fixture_series(s.ram, 4, i + 23, 100)
+        let wave_cpu: [i64; 12] = [0, 2, 4, 6, 8, 9, 6, 2, -5, -9, -5, 0]
+        let wave_ram: [i64; 12] = [0, 1, 3, 5, 7, 8, 5, 1, -4, -7, -4, 0]
+        s.cpu_history = apply_wave(fixture_series(s.cpu, 5, i + 11, 100), wave_cpu)
+        s.ram_history = apply_wave(fixture_series(s.ram, 4, i + 23, 100), wave_ram)
         if s.status == "offline" {
             s.cpu = 0
             s.ram = 0

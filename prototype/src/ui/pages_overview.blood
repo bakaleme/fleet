@@ -45,6 +45,7 @@ priv struct KpiTileSpec {
     delta: fleet.domain.TrendDelta
     bar_tip: str
     sub_parts: Vec<KpiSubPart> = []
+    max_bars: u64 = 12
 }
 
 priv fn kpi_tile(mut b: html.Buffer, spec: KpiTileSpec) {
@@ -66,7 +67,7 @@ priv fn kpi_tile(mut b: html.Buffer, spec: KpiTileSpec) {
     }
     b.close("div")
     let mv = if spec.is_pct { 100u64 } else { spec.max_val }
-    mini_bars(mut b, SparkSpec { values: spec.series.clone(), max_val: mv, tip: spec.bar_tip.clone() })
+    mini_bars(mut b, SparkSpec { values: spec.series.clone(), max_val: mv, tip: spec.bar_tip.clone(), max_bars: spec.max_bars })
     b.close("div")
 
     b.open("span", [("class", "kpi-sub"), ("title", spec.sub_tip.clone())])
@@ -484,8 +485,11 @@ pub fn overview_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f:
     let na_disks = stats.disks_total == 0
     let na_storage = stats.disks_total_gb == 0
     let cpu_na = stats.servers_reachable == 0
+    let dense_kpi = stats.servers_total >= 100 || stats.services_total >= 1000 || stats.disks_total >= 1000 || stats.alerts_total >= 100
+    let bar_max = if dense_kpi { 5u64 } else { 12u64 }
+    let rail_cls = if dense_kpi { "kpi-rail is-dense" } else { "kpi-rail" }
 
-    b.open("div", [("class", "kpi-rail"), ("role", "group"), ("aria-label", "Fleet key metrics")])
+    b.open("div", [("class", rail_cls), ("role", "group"), ("aria-label", "Fleet key metrics")])
     kpi_tile(mut b, KpiTileSpec {
         label: "Servers reachable",
         value: fleet.domain.comma_u64(stats.servers_reachable), denom: if na_servers { "" } else { "/ ${fleet.domain.comma_u64(stats.servers_total)}" }, is_pct: false, is_na: na_servers,
@@ -493,7 +497,8 @@ pub fn overview_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f:
         sub_tip: if na_servers { "No servers in fleet" } else { "${stats.servers_total} total: ${stats.servers_online} online + ${stats.servers_warning} degraded = ${stats.servers_reachable} reachable, plus ${stats.servers_offline} offline" },
         href: keep_url("/servers", f, []), series: s_reach.clone(), max_val: stats.servers_total,
         delta: fleet.domain.trend_delta(s_reach, "up", "servers", false),
-        bar_tip: if na_servers { "No servers in fleet" } else { "Reachable servers per sample, last ${s_reach.len()} samples (now ${stats.servers_reachable} of ${stats.servers_total})" },
+        bar_tip: if na_servers { "No servers in fleet" } else { "Reachable servers per sample (now ${stats.servers_reachable} of ${stats.servers_total})" },
+        max_bars: bar_max,
         sub_parts: if na_servers { [] } else { [
             sub_part("${stats.servers_online}", "online", "ok", "circle"),
             sub_part("${stats.servers_warning}", "degraded", "warn", "square"),
@@ -507,7 +512,8 @@ pub fn overview_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f:
         sub_tip: if na_alerts { "No active alerts across the fleet" } else { "${stats.alerts_total} open alerts by severity: ${stats.alerts_critical} critical + ${stats.alerts_warning} warning + ${stats.alerts_info} info" },
         href: keep_url("/alerts", f, []), series: s_alert.clone(), max_val: 0,
         delta: fleet.domain.trend_delta(s_alert, "invert", "alerts", false),
-        bar_tip: if na_alerts { "No active alerts across the fleet" } else { "Active alerts per sample, last ${s_alert.len()} samples (window peak scaled; now ${stats.alerts_total})" },
+        bar_tip: if na_alerts { "No active alerts across the fleet" } else { "Active alerts per sample, window peak scaled (now ${stats.alerts_total})" },
+        max_bars: bar_max,
         sub_parts: if na_alerts { [] } else { [
             sub_part("${stats.alerts_info}", "info", "info", "circle"),
             sub_part("${stats.alerts_warning}", "warning", "warn", "square"),
@@ -521,7 +527,8 @@ pub fn overview_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f:
         sub_tip: if na_services { "No services monitored" } else { "${stats.services_total} services: ${stats.services_running} running + ${stats.services_stopped} stopped + ${stats.services_paused} paused" },
         href: keep_url("/services", f, []), series: s_serv.clone(), max_val: stats.services_total,
         delta: fleet.domain.trend_delta(s_serv, "up", "services", false),
-        bar_tip: if na_services { "No services monitored" } else { "Services running per sample, last ${s_serv.len()} samples (now ${stats.services_running} of ${stats.services_total})" },
+        bar_tip: if na_services { "No services monitored" } else { "Services running per sample (now ${stats.services_running} of ${stats.services_total})" },
+        max_bars: bar_max,
         sub_parts: if na_services { [] } else { [
             sub_part("${stats.services_paused}", "paused", "warn", "square"),
             sub_part("${stats.services_stopped}", "stopped", "crit", "triangle"),
@@ -534,7 +541,8 @@ pub fn overview_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f:
         sub_tip: if na_disks { "No disks monitored" } else { "${stats.disks_low} of ${stats.disks_total} disks ≥85%: ${stats.disks_critical} critical (≥92%), ${stats.disks_warning} warning (85–91%)" },
         href: keep_url("/disks", f, [("level", "critical,warning")]), series: s_disk.clone(), max_val: stats.disks_total,
         delta: fleet.domain.trend_delta(s_disk, "invert", "disks", false),
-        bar_tip: if na_disks { "No disks monitored" } else { "Disks ≥85% full per sample, last ${s_disk.len()} samples (now ${stats.disks_low} of ${stats.disks_total})" },
+        bar_tip: if na_disks { "No disks monitored" } else { "Disks ≥85% full per sample (now ${stats.disks_low} of ${stats.disks_total})" },
+        max_bars: bar_max,
         sub_parts: if na_disks { [] } else { [
             sub_part("${stats.disks_warning}", "warning", "warn", "square"),
             sub_part("${stats.disks_critical}", "critical", "crit", "triangle"),
@@ -547,7 +555,8 @@ pub fn overview_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f:
         sub_tip: if cpu_na { "No reachable servers — CPU mean unavailable" } else { "Mean CPU among ${stats.servers_reachable} reachable servers, now ${stats.avg_cpu}%" },
         href: keep_url("/servers", f, [("sort", "cpu"), ("dir", "desc")]), series: cpu_series.clone(), max_val: 100,
         delta: fleet.domain.trend_delta(cpu_series, "neutral", "", true),
-        bar_tip: "Mean CPU among reachable servers per sample, last ${cpu_series.len()} samples",
+        bar_tip: "Mean CPU among reachable servers per sample",
+        max_bars: bar_max,
     })
     kpi_tile(mut b, KpiTileSpec {
         label: "Avg memory",
@@ -556,7 +565,8 @@ pub fn overview_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f:
         sub_tip: if cpu_na { "No reachable servers — memory mean unavailable" } else { "Mean memory among ${stats.servers_reachable} reachable servers, now ${stats.avg_ram}%" },
         href: keep_url("/servers", f, [("sort", "ram"), ("dir", "desc")]), series: ram_series.clone(), max_val: 100,
         delta: fleet.domain.trend_delta(ram_series, "neutral", "", true),
-        bar_tip: "Mean memory among reachable servers per sample, last ${ram_series.len()} samples",
+        bar_tip: "Mean memory among reachable servers per sample",
+        max_bars: bar_max,
     })
     kpi_tile(mut b, KpiTileSpec {
         label: "Storage used",
@@ -565,7 +575,8 @@ pub fn overview_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f:
         sub_tip: if na_storage { "No disk capacity reported" } else { "Total disk capacity: ${fleet.domain.format_gb(stats.disks_used_gb)} used and ${fleet.domain.format_gb(stats.disks_free_gb)} free of ${fleet.domain.format_gb(stats.disks_total_gb)}" },
         href: keep_url("/disks", f, [("sort", "usage"), ("dir", "desc")]), series: s_store.clone(), max_val: 100,
         delta: fleet.domain.trend_delta(s_store, "neutral", "", true),
-        bar_tip: if na_storage { "No disk capacity reported" } else { "Overall disk capacity used % per sample, last ${s_store.len()} samples (now ${stats.disks_used_pct}%)" },
+        bar_tip: if na_storage { "No disk capacity reported" } else { "Overall disk capacity used % per sample (now ${stats.disks_used_pct}%)" },
+        max_bars: bar_max,
     })
     kpi_tile(mut b, KpiTileSpec {
         label: "P1 alerts",
@@ -574,7 +585,8 @@ pub fn overview_page(fl: fleet.domain.Fleet, alerts: Vec<fleet.domain.Alert>, f:
         sub_tip: if na_alerts { "No active alerts across the fleet" } else { "${stats.p1} of ${stats.alerts_total} open alerts are P1; remaining by priority: ${stats.p2} P2, ${stats.p3} P3, ${stats.p4} P4" },
         href: keep_url("/alerts", f, [("priority", "P1")]), series: s_p1.clone(), max_val: stats.alerts_total,
         delta: fleet.domain.trend_delta(s_p1, "invert", "P1 alerts", false),
-        bar_tip: if na_alerts { "No active alerts across the fleet" } else { "P1 priority alerts per sample, last ${s_p1.len()} samples (now ${stats.p1})" },
+        bar_tip: if na_alerts { "No active alerts across the fleet" } else { "P1 priority alerts per sample (now ${stats.p1})" },
+        max_bars: bar_max,
     })
     b.close("div")
     b.element("p", [("class", "kpi-rail-note")], "Last 60 min window · deltas from first to last sample (counts or percentage points pp) · bars 0-anchored: % tiles on 0–100% scale, count bars on their /N total (Active alerts scaled to window peak) · CPU & memory averaged among reachable servers.")

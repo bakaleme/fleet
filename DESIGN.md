@@ -108,7 +108,7 @@ Local `/static/fonts/` only (no CDN): `Anton` wordmark (above); `OpenMono Kinky`
 | `max-width: 679px` | `.ov-triage`, `.chart-cols`, `.detail-actions-grid`, `.alerts-grid` → 1 col; Overview disclosures remain collapsed by default, Active alerts stay capped with scroll/fade |
 | `max-width: 760px` / `480px` | Compact topbar/cells; compact filters/footer |
 
-**Invariant:** `document.documentElement.scrollWidth <= clientWidth` from `320px` to `2560px` and `200%` zoom. Long names (`hero-title`, `alert-title`, `alert-desc`) get `min-width: 0; overflow-wrap: anywhere` (never `break-all`); tables scroll inside `.table-scroll` (thin visible horizontal scrollbar + fade mask on coarse/small screens so overflow is discoverable); KPI bars wrap/stack inside their own tile (`flex-wrap: wrap` on `.kpi-mid`) so counts never collide across tiles.
+**Invariant:** `document.documentElement.scrollWidth <= clientWidth` from `320px` to `2560px` and `200%` zoom. Long names (`hero-title`, `alert-title`, `alert-desc`) get `min-width: 0; overflow-wrap: anywhere` (never `break-all`); tables scroll inside `.table-scroll` (thin visible horizontal scrollbar on coarse/small screens so overflow is discoverable); KPI bars wrap/stack inside their own tile (`flex-wrap: wrap` on `.kpi-mid`) so counts never collide across tiles.
 
 ### 7.2 Accessibility
 

@@ -358,6 +358,7 @@ priv fn shell(
     b.element("title", [], title)
     b.void_element("link", [("rel", "icon"), ("href", "/static/favicon.svg"), ("type", "image/svg+xml")])
     b.void_element("link", [("rel", "preload"), ("href", "/static/fonts/openmono-kinky-400.woff2"), ("as", "font"), ("type", "font/woff2"), ("crossorigin", "anonymous")])
+    b.void_element("link", [("rel", "preload"), ("href", "/static/fonts/openmono-brand-500.woff2"), ("as", "font"), ("type", "font/woff2"), ("crossorigin", "anonymous")])
     b.void_element("link", [("rel", "preload"), ("href", "/static/fonts/anton.woff2"), ("as", "font"), ("type", "font/woff2"), ("crossorigin", "anonymous")])
     b.void_element("link", [("rel", "stylesheet"), ("href", "/static/styles.css")])
     b.void_element("link", [("rel", "stylesheet"), ("href", theme_css_href(f.theme))])

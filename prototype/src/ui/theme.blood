@@ -58,8 +58,6 @@ pub struct ThemeSpec {
     pub ink_danger: u32
     pub accent: u32
     pub focus: u32
-    pub border_rgb: u32
-    pub border_alpha: f32
 }
 
 pub fn ThemeSpec.tone_rgb(s: ThemeSpec, tone: ui.tokens.Tone) -> u32 {
@@ -95,21 +93,21 @@ pub fn theme_spec(id: str) -> ThemeSpec {
             sunken: 0xf1efea, base: 0xf8f7f4, raised: 0xffffff, overlay: 0xffffff, selected: 0xeae7df,
             ink_text: 0x1c1b19, ink_quiet: 0x52504b, ink_faint: 0x605d56, ink_link: 0x1d4ed8,
             ink_ok: 0x166534, ink_warn: 0x92400e, ink_danger: 0xb91c1c,
-            accent: 0xb91c1c, focus: 0xdc2626, border_rgb: 0x1c1b19, border_alpha: 0.14,
+            accent: 0xb91c1c, focus: 0xdc2626,
         }
     } else if c == "high-contrast" {
         ThemeSpec {
             sunken: 0x000000, base: 0x050505, raised: 0x0d0d0d, overlay: 0x141414, selected: 0x242424,
             ink_text: 0xffffff, ink_quiet: 0xe5e5e5, ink_faint: 0xc4c4c4, ink_link: 0x7dd3fc,
             ink_ok: 0x4ade80, ink_warn: 0xfbd338, ink_danger: 0xff6b6b,
-            accent: 0xff6b6b, focus: 0xffffff, border_rgb: 0xffffff, border_alpha: 0.32,
+            accent: 0xff6b6b, focus: 0xffffff,
         }
     } else {
         ThemeSpec {
             sunken: 0x090909, base: 0x0a0a0a, raised: 0x0c0c0c, overlay: 0x141414, selected: 0x191919,
             ink_text: 0xffffff, ink_quiet: 0xa2a2a2, ink_faint: 0x898989, ink_link: 0xff4258,
             ink_ok: 0xffffff, ink_warn: 0xe6e6e6, ink_danger: 0xff4258,
-            accent: 0xff4258, focus: 0xff4258, border_rgb: 0xffffff, border_alpha: 0.12,
+            accent: 0xff4258, focus: 0xff4258,
         }
     }
 }
